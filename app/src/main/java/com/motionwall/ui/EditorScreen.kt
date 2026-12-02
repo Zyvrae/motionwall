@@ -53,7 +53,7 @@ import java.util.Locale
 import kotlin.math.min
 
 private val FrameInset = 20.dp
-private val FrameRadius = 24.dp
+private val CropRadius = 24.dp
 
 /** Crop frame of [aspect], centred in a (w x h) box with [inset] on every side. */
 private fun frameRect(w: Float, h: Float, aspect: Float, inset: Float): RectF {
@@ -106,7 +106,7 @@ fun EditorScreen(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 8.dp)
                 .clip(RoundedCornerShape(PanelRadius))
-                .background(GlacierSoft)
+                .background(Navy)
                 .semantics { contentDescription = "Reframe. Pinch to zoom, drag to move, double-tap to reset." }
                 .pointerInput(screenAspect) {
                     detectTransformGestures { centroid, pan, zoom, _ ->
@@ -133,10 +133,10 @@ fun EditorScreen(
                 player, draft, Modifier.fillMaxSize(),
                 frame = { vw, vh -> frameRect(vw.toFloat(), vh.toFloat(), screenAspect, insetPx) },
             )
-            // Veil outside the crop frame + a glacier outline: shows exactly what the wallpaper keeps.
+            // Veil outside the crop frame + a Glacier outline: shows exactly what the wallpaper keeps.
             Canvas(Modifier.fillMaxSize()) {
                 val f = frameRect(size.width, size.height, screenAspect, insetPx)
-                val r = FrameRadius.toPx()
+                val r = CropRadius.toPx()
                 val hole = Path().apply {
                     fillType = PathFillType.EvenOdd
                     addRect(androidx.compose.ui.geometry.Rect(Offset.Zero, size))
@@ -156,7 +156,7 @@ fun EditorScreen(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
                 .clip(RoundedCornerShape(PanelRadius))
-                .background(GlacierSoft)
+                .background(Navy)
                 .padding(16.dp),
         ) {
             Segmented(listOf("Frame", "Trim", "More"), tab, { tab = it })
@@ -192,7 +192,7 @@ fun EditorScreen(
 @Composable
 private fun FramePanel(draft: Edit, onReset: () -> Unit) {
     Column {
-        BasicText("Pinch to zoom, drag to reposition.", style = Type.label.copy(color = InkMuted))
+        BasicText("Pinch to zoom in or shrink, drag to move.", style = Type.label.copy(color = Frost))
         Spacer(Modifier.height(16.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             BasicText(String.format(Locale.US, "Zoom %.1f×", draft.zoom), style = Type.label)

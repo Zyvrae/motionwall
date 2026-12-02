@@ -30,7 +30,8 @@ import com.motionwall.edit.EditStore
  * Three states, always connected:
  *
  *   Landing ──pick──▶ Editor ──Done──▶ Preview
- *      ▲                │ Back            │ Back ──▶ Landing
+ *      ▲                │ Back            │ Back ──▶ Landing        (?) on Landing/Preview
+ *      │                │                 │                        opens the help sheet
  *      └────────────────┘ (discard)       │ Change video ──pick──▶ Editor
  *                                         │ Edit ──▶ Editor (current video)
  *
@@ -93,6 +94,8 @@ fun MotionwallApp(onSetWallpaper: (Edit) -> Unit) {
         screen = if (returnToPreview) store.load()?.let { Screen.Preview(it) } ?: Screen.Landing else Screen.Landing
     }
 
+    var helpOpen by rememberSaveable { mutableStateOf(false) }
+
     BackHandler(enabled = screen != Screen.Landing) {
         when (val s = screen) {
             is Screen.Editor -> discardEditor(s.returnToPreview)
@@ -101,8 +104,11 @@ fun MotionwallApp(onSetWallpaper: (Edit) -> Unit) {
         }
     }
 
+    // Registered after the screen handler, so it wins while the sheet is open.
+    BackHandler(enabled = helpOpen) { helpOpen = false }
+
     CompositionLocalProvider(LocalMotion provides motion) {
-        Box(Modifier.fillMaxSize().background(Canvas).systemBarsPadding()) {
+        Box(Modifier.fillMaxSize().background(Abyss)) {
             AnimatedContent(
                 targetState = screen,
                 contentKey = { it::class },
@@ -111,10 +117,16 @@ fun MotionwallApp(onSetWallpaper: (Edit) -> Unit) {
                         .togetherWith(fadeOut(motion.calm()))
                 },
                 label = "screen",
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().systemBarsPadding(),
             ) { s ->
                 when (s) {
-                    Screen.Landing -> LandingScreen(aspect, onPick = { pick(fromPreview = false) })
+                    Screen.Landing -> LandingScreen(
+                        screenAspect = aspect,
+                        // The saved wallpaper (if any) plays quietly as the hero sample.
+                        sample = remember { store.load() },
+                        onPick = { pick(fromPreview = false) },
+                        onHelp = { helpOpen = true },
+                    )
                     is Screen.Editor -> EditorScreen(
                         initial = s.draft,
                         screenAspect = aspect,
@@ -128,12 +140,14 @@ fun MotionwallApp(onSetWallpaper: (Edit) -> Unit) {
                         edit = s.edit,
                         screenAspect = aspect,
                         onBack = { screen = Screen.Landing },
+                        onHelp = { helpOpen = true },
                         onChangeVideo = { pick(fromPreview = true) },
                         onEdit = { screen = Screen.Editor(s.edit, returnToPreview = true) },
                         onSetWallpaper = { onSetWallpaper(s.edit) },
                     )
                 }
             }
+            HelpSheet(visible = helpOpen, onClose = { helpOpen = false })
         }
     }
 }

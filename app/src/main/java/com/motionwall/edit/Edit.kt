@@ -36,7 +36,7 @@ data class Edit(
 
     companion object {
         val Speeds = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
-        const val MinZoom = 1f
+        const val MinZoom = 0.5f
         const val MaxZoom = 5f
         const val MinLoopMs = 500L
 

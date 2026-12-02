@@ -105,7 +105,7 @@ fun Filmstrip(
 
     Column {
         Row(Modifier.fillMaxWidth()) {
-            BasicText("${clock(startMs)} – ${clock(endMs)}", style = Type.label.copy(color = InkMuted))
+            BasicText("${clock(startMs)} – ${clock(endMs)}", style = Type.label.copy(color = Frost))
             Spacer(Modifier.weight(1f))
             BasicText("${seconds(endMs - startMs)} loop", style = Type.label)
         }
@@ -141,7 +141,7 @@ fun Filmstrip(
                     )
                 },
         ) {
-            Row(Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp)).background(Canvas)) {
+            Row(Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp)).background(Abyss)) {
                 frames.forEach { f -> FrameTile(f, motion, Modifier.weight(1f)) }
             }
             Canvas(Modifier.fillMaxSize()) {
@@ -163,12 +163,12 @@ fun Filmstrip(
                 )
                 drawRoundRect(Glacier, Offset(sx, 0f), Size(handle, h), CornerRadius(r, r))
                 drawRoundRect(Glacier, Offset(ex - handle, 0f), Size(handle, h), CornerRadius(r, r))
-                grip(Offset(sx + handle / 2, h / 2), Ink)
-                grip(Offset(ex - handle / 2, h / 2), Ink)
+                grip(Offset(sx + handle / 2, h / 2), Abyss)
+                grip(Offset(ex - handle / 2, h / 2), Abyss)
                 // Playhead.
                 if (dragging < 0) {
                     val px = (position.toFloat() / durationMs * w).coerceIn(sx + handle, ex - handle)
-                    drawLine(Ink, Offset(px, 6.dp.toPx()), Offset(px, h - 6.dp.toPx()), 2.dp.toPx(), StrokeCap.Round)
+                    drawLine(Snow, Offset(px, 6.dp.toPx()), Offset(px, h - 6.dp.toPx()), 2.dp.toPx(), StrokeCap.Round)
                 }
             }
         }
@@ -179,7 +179,7 @@ fun Filmstrip(
 private fun FrameTile(frame: ImageBitmap?, motion: Motion, modifier: Modifier) {
     val alpha = remember { Animatable(0f) }
     LaunchedEffect(frame) { if (frame != null) alpha.animateTo(1f, motion.calm()) }
-    Box(modifier.fillMaxHeight().background(GlacierSoft)) {
+    Box(modifier.fillMaxHeight().background(Abyss)) {
         if (frame != null) {
             Image(
                 frame, contentDescription = null, contentScale = ContentScale.Crop,

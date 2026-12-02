@@ -1,5 +1,6 @@
 <resources>
-    <color name="canvas">#F5F9FC</color>
-    <color name="navy_deep">#163A5F</color>
-    <color name="glacier_soft">#D7E8F4</color>
+    <color name="abyss">#06102A</color>
+    <color name="navy">#0C1B48</color>
+    <color name="glacier">#62A7EA</color>
+    <color name="snow">#EAF2FB</color>
 </resources>

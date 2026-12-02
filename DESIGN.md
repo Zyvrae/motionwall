@@ -1,103 +1,138 @@
-# motionwall — UI/UX Design Brief (v2)
+# motionwall — UI/UX Design Brief (v3)
 
-Replaces v1. The lime-on-black / dotted-empty-state direction is **dropped**.
-New direction: calm, minimal, glacier-blue / white / navy. Fewer effects, better
-colour, more restraint. The app should feel quiet and expensive, not flashy.
+Replaces v2. v2 was too airy/washed-out. New direction: **rich, deep, editorial
+— "alpine depth."** A cold premium navy surface where the living video is the only
+bright, moving thing. Think a high-end ski/alpine brand app, not a light minimal
+notes app.
 
-## The feeling
-Minimal and composed — think iOS Notes / Things 3 calm, in a cool glacier palette.
-Lots of white space, soft edges, type does most of the work. No decorative
-animation for its own sake. The video is the only vivid thing on screen.
-
----
-
-## Palette (use ONLY these — no other colours)
-- **Canvas / background:** `#F5F9FC` (soft ice-white, a hint of blue)
-- **Ink / primary text:** `#12263A` (navy)
-- **Navy deep (primary CTA fill):** `#163A5F`, white text on it
-- **Glacier (accent / active / highlights):** `#7FB5DD`
-- **Glacier soft (chips, surfaces, trim track, selected states):** `#D7E8F4`
-- **Hairline / divider:** `#E2ECF3`
-
-Rules: white is the canvas, navy is the ink and the one strong action, glacier is
-the supporting accent (sparingly). No pure black, no gradients except one
-near-invisible tonal wash if ever needed. Shadows are soft and blue-tinted, never
-grey or harsh.
-
-(Optional dark mode later — skip for now, ship the light one.)
+Keep the **editor as it is** (v2) except for the one zoom change below. This brief
+is mostly about the *look*, the landing/preview, a help section, and two
+functional fixes.
 
 ---
 
-## Visual language
-- Generous negative space. Rounded radii 24–28dp. No hard borders — separate with
-  space or a single `#E2ECF3` hairline.
-- Type: Inter or system geometric sans. Two or three sizes only: a quiet title, a
-  large preview, small labels. Navy ink; glacier only for an active/selected label.
-- **No dotted animation. No twinkling dots. No particle fields.** Removed.
-- Buttons: soft, pill-shaped. Primary = navy fill + white text. Secondary = frosted
-  white (semi-transparent white) with navy text, used over the video.
+## Design identity
+motionwall turns any video into a living wallpaper. Ground the whole look in that:
+cold, deep, glacial — the UI is the still frozen surface, the video is the light
+and motion inside it. Confident and quiet, lots of dark space, one glowing accent.
 
 ---
 
-## Screens & flow (fix the dead-end — nav must always work)
-Three states, and you can always move between them. No trapping the user.
+## Palette — use ONLY these (exact hexes from the reference)
+- **Abyss** `#06102A` — deepest ground, app background base
+- **Navy** `#0C1B48` — primary surface / raised panels / ink on light
+- **Glacier** `#62A7EA` — THE accent. Primary action, active states, the brand
+  glow. Spent sparingly, never as a flat fill behind everything.
+- **Glacier-200** `#A9CDEE` — secondary/muted accent, secondary active
+- **Snow** `#EAF2FB` — primary text on dark
+- **Frost** `rgba(234,242,251,0.60)` — secondary text / hints
+- **Hairline** `rgba(165,205,238,0.14)` — the only divider
 
-**1. Landing / empty**
-- Clean and still. A centred rounded placeholder viewport (thin `#E2ECF3`
-  outline, soft glacier-soft `#D7E8F4` fill), a small play/▶ glyph in glacier, and
-  one line in navy: **"Choose a video"**. A short glacier hint under it.
-- Tap anywhere on the placeholder → system video picker.
-- No motion here except a calm fade when things appear.
-
-**2. Editor** (opens right after a video is picked, and reachable again via "Edit")
-- The video fills a working frame. Controls below in a clean glacier panel.
-- **Reframe:** pinch to zoom, drag to reposition inside a fixed screen-aspect crop
-  frame. The frame shows how it'll sit as a wallpaper.
-- **Trim:** a filmstrip with two glacier handles for start/end — sets the loop.
-  Show the selected length.
-- **More:** playback speed (0.5×–2×), rotate 90°, and a mute toggle (wallpapers
-  play muted anyway, but keep the control).
-- **Done** (navy pill) → Preview. A back arrow (top-left) → discard, return to
-  landing.
-
-**3. Preview**
-- The edited video plays live in a tall rounded "device viewport" centred on the
-  canvas, looped and muted, cropped exactly as the wallpaper will show it.
-- Floating controls over the bottom of the preview, frosted-white pills, auto-hide
-  after ~3s, reappear on tap:
-  - **Change video** (frosted) → picker → Editor (THIS is the reselect fix)
-  - **Edit** (frosted) → reopens Editor on the current video
-  - **Set as wallpaper** (navy pill) → system live-wallpaper chooser
-- A back arrow (top-left) → landing / empty state (the other dead-end fix).
-
-Golden rule: from any screen the user can always (a) pick a different video,
-(b) re-edit, and (c) get back to the start. Never a one-way door.
+Richness comes from the **two navy layers** (Abyss base + Navy raised) giving real
+depth, plus Glacier used boldly in exactly one or two places per screen — not from
+gradients or decoration. No pure black, no white backgrounds, no lime.
 
 ---
 
-## Editing approach (engineering — keep it tiny & dependency-free)
-Do **non-destructive** editing: store the edit as parameters (crop rect, zoom,
-offset, trim start/end, speed, rotation) in SharedPreferences, and apply them at
-playback — do NOT re-encode or export a new video file. This keeps the APK tiny,
-avoids any video library, keeps full source quality, and is instant.
-- Trim = seek to start, loop back at end.
-- Speed = `MediaPlayer.setPlaybackParams(PlaybackParams().setSpeed())`.
-- Crop/zoom/rotate = render the video on a `TextureView` with a transform matrix
-  in the app preview; apply the same matrix in the `WallpaperService`'s surface.
-- Still Compose + Material3 ONLY. No ExoPlayer, no FFmpeg, no editing libs.
+## Typography (this is where the "rich" personality lives)
+- **Display:** bundle **Space Grotesk** (variable, ~100KB — pushes APK to ~1MB,
+  still tiny). Cold, geometric, modern — perfect for the wordmark and big lines.
+  Used for the wordmark and the one hero statement per screen.
+- **UI / body:** system sans (Roboto) — keeps size down, stays quiet under the
+  display face.
+- Do NOT: accent a single word in a different colour, use ALL-CAPS labels, or put
+  tracked-out eyebrow labels above headings. Let the display face carry weight
+  through size and the two navy layers, not gimmicks.
+- Type scale: wordmark / hero statement (large, Space Grotesk) · section title ·
+  body · small label. Four sizes, no more.
 
 ---
 
-## Motion (restrained — this is a calm app now)
-- spring() for transitions, but **low/zero bounce** — calm, not bouncy.
-- Video swap: soft crossfade, no hard cut.
-- Button press: scale to ~0.97 + a light haptic. A confirm haptic on
-  "Set as wallpaper".
-- Controls fade/slide gently; honour reduced-motion (instant, no fades).
-- Nothing loops or shimmers on its own. The video is the only thing that moves.
+## Screens & flow (nav must always work — keep v2's fixes)
+
+### Landing — make it feel like a *product*, not a placeholder
+Left-aligned editorial text block, one centred hero frame. Deep Abyss background.
+```
+ motionwall                                  (?)     ← small wordmark + help icon
+ ┌───────────────────────────────────────────────┐
+ │                                                 │
+ │             ╭─────────────────╮                 │
+ │             │                 │   ← phone-shaped hero frame,
+ │             │  device         │     soft Glacier edge-glow on Navy,
+ │             │  viewport       │     a quiet looping sample inside
+ │             │                 │     (or a frosted "ready" state)
+ │             ╰─────────────────╯                 │
+ │                                                 │
+ │   Live wallpapers.                              │   ← Space Grotesk, Snow
+ │   Any video, framed how you want.               │   ← Frost, smaller
+ │                                                 │
+ │   [  Choose a video  ]                          │   ← Glacier pill, confident
+ └───────────────────────────────────────────────┘
+```
+One memorable element: the glowing glacier-edged device frame. Everything else
+quiet. Tap the frame OR the pill → picker.
+
+### Preview
+- The edited video plays live in the same phone-shaped device frame, hero-centred
+  on Abyss, looped + muted, cropped exactly as the wallpaper will show it.
+- Controls float over the bottom of the frame, auto-hide ~3s, frosted-navy pills:
+  **Change video** · **Edit** (both secondary) · **Set as wallpaper** (Glacier, primary).
+- Back arrow (top-left) → Landing. Help icon (top-right) stays.
+- Golden rule stays: from anywhere you can reselect, re-edit, and go back. No
+  dead-ends. Phone back gesture mirrors the arrow.
+
+### Editor — UNCHANGED from v2, except:
+- **Add zoom-OUT / shrink.** Current zoom is 1×–5×; extend to roughly **0.5×–5×**
+  so the user can shrink the video smaller than the frame.
+  - When the video is smaller than full-cover, fill the uncovered area with a
+    **blurred, scaled-up copy of the same video** behind it (the premium look —
+    like portrait videos on IG/YouTube). My recommended default; alternative is a
+    solid Navy fill. Say which you want.
+  - Re-skin the editor to the v3 palette (Glacier handles/outline, Navy panels,
+    Snow text), but keep its layout and controls as they are.
+
+### How-to / help section (NEW)
+A clean sheet reached from the `(?)` icon. This genuinely *is* a sequence, so
+numbered steps are right here:
+```
+ How motionwall works
+
+ 1  Pick a video        Choose any clip from your gallery.
+ 2  Frame and trim it   Zoom, move, cut it to the loop you want.
+ 3  Set as wallpaper    It plays on your home screen, muted.
+
+ Good to know
+ • It pauses in apps and fully stops when hidden, to save battery.
+ • On this phone, allow motionwall to autostart so it keeps running.
+```
+Plain, active-voice copy. Navy panels on Abyss, one Glacier numeral per step.
+Keep it to one screen — no walls of text.
+
+---
+
+## Two functional requirements (NEW)
+1. **Same quality as uploaded.** Decode and display the video at its **native
+   resolution** — no downscaling in the preview OR the wallpaper, and no
+   re-encode (editing is already non-destructive, so quality is untouched). Only
+   the screen's own resolution caps what's visible. For a 4K source, keep the
+   quality but it's fine to note it uses more battery.
+2. **Shrink/zoom-out** in the editor, with the blurred-fill behind — see Editor
+   above.
+
+---
+
+## Motion (restrained — the app is frozen, the video moves)
+- One orchestrated moment on landing: the hero frame's glacier glow settles in
+  once on open. Nothing else loops or shimmers.
+- spring(), low/zero bounce, for screen changes and video swaps (soft crossfade).
+- Button press: scale ~0.97 + light haptic; confirm haptic on "Set as wallpaper".
+- Honour reduced-motion: instant, no fades, glow static.
 
 ## Hard rules
-- Palette above only. No lime, no black, no dotted animation.
-- Nothing blocks the preview. The video is the star.
-- Every screen has a way forward AND a way back. No dead-ends.
-- 60/120fps smooth. Release APK still targets ~<5MB (v1 hit 824KB — keep it there).
+- Exact palette only. Two navy layers for depth. Glacier is precious — one or two
+  uses per screen.
+- No white/cream backgrounds, no lime, no dotted animation, no gradient decoration,
+  no ALL-CAPS eyebrows, no "→" on buttons, no identical stacked cards.
+- Every screen: a way forward and a way back. No dead-ends.
+- Native-quality playback. 60/120fps. Release APK target still ~1MB (fine with the
+  one bundled font), well under 5MB.

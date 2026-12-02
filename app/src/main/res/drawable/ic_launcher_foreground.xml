@@ -1,8 +1,9 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#163A5F"
-        android:pathData="M44,30h20a8,8 0,0 1,8 8v32a8,8 0,0 1,-8 8h-20a8,8 0,0 1,-8 -8v-32a8,8 0,0 1,8 -8z"/>
-    <path android:fillColor="#D7E8F4"
-        android:pathData="M49,46.5v15l12,-7.5z"/>
+    <!-- Navy phone frame with a Glacier edge, a Snow play mark inside. -->
+    <path android:fillColor="#0C1B48" android:strokeColor="#62A7EA" android:strokeWidth="2"
+        android:pathData="M45,29h18a9,9 0,0 1,9 9v32a9,9 0,0 1,-9 9h-18a9,9 0,0 1,-9 -9v-32a9,9 0,0 1,9 -9z"/>
+    <path android:fillColor="#EAF2FB"
+        android:pathData="M50,46.5v15l12,-7.5z"/>
 </vector>

@@ -2,12 +2,16 @@ package com.motionwall.edit
 
 import android.graphics.Matrix
 import android.graphics.RectF
+import kotlin.math.abs
 import kotlin.math.max
 
 /**
- * The one place that turns an [Edit] into pixels. Pure math, no Android views:
- * the app's TextureView uses [textureMatrix]; the WallpaperService will use the
- * same function so the wallpaper sits exactly as previewed.
+ * The one place that turns an [Edit] into pixels. Pure math, no views or GL.
+ * [GlVideoRenderer] uses [contentMatrix] for both the in-app preview and (Phase 2)
+ * the wallpaper, so the wallpaper matches the preview exactly.
+ *
+ * zoom = 1 means "just covers the frame". Below 1 the video is smaller than the
+ * frame and the renderer fills the rest with a blurred copy of the video.
  */
 object Framing {
 
@@ -17,16 +21,13 @@ object Framing {
         else videoH.toFloat() to videoW.toFloat()
 
     /**
-     * Matrix for [android.view.TextureView.setTransform]. A TextureView first
-     * stretches the video to its own bounds; this undoes that, rotates, scales
-     * to cover [frame] (times zoom), and centres it in [frame] plus the offset.
-     * [frame] is in the view's coordinates and may be smaller than the view
-     * (the editor shows the video spilling past the crop frame).
+     * Maps video display pixels (0..videoW, 0..videoH; y down) to output pixels:
+     * centre, rotate, scale to cover [frame] times zoom, then centre in [frame]
+     * plus the offset.
      */
-    fun textureMatrix(viewW: Int, viewH: Int, frame: RectF, videoW: Int, videoH: Int, e: Edit): Matrix {
+    fun contentMatrix(frame: RectF, videoW: Int, videoH: Int, e: Edit): Matrix {
         val m = Matrix()
-        m.setScale(videoW / viewW.toFloat(), videoH / viewH.toFloat())
-        m.postTranslate(-videoW / 2f, -videoH / 2f)
+        m.setTranslate(-videoW / 2f, -videoH / 2f)
         m.postRotate(e.rotation.toFloat())
         val (rw, rh) = rotated(videoW, videoH, e.rotation)
         val s = max(frame.width() / rw, frame.height() / rh) * e.zoom
@@ -38,20 +39,38 @@ object Framing {
         return m
     }
 
-    /** Largest |offset| on each axis that still keeps the frame fully covered. */
+    /** Output-pixel bounds of the video under [contentMatrix]. */
+    fun contentBounds(frame: RectF, videoW: Int, videoH: Int, e: Edit): RectF {
+        val r = RectF(0f, 0f, videoW.toFloat(), videoH.toFloat())
+        contentMatrix(frame, videoW, videoH, e).mapRect(r)
+        return r
+    }
+
+    /** True when the video leaves part of [frame] uncovered (needs the blurred fill). */
+    fun leavesGaps(frame: RectF, videoW: Int, videoH: Int, e: Edit): Boolean {
+        if (videoW == 0 || videoH == 0) return false
+        val b = contentBounds(frame, videoW, videoH, e)
+        val eps = 0.5f
+        return b.left > frame.left + eps || b.top > frame.top + eps ||
+            b.right < frame.right - eps || b.bottom < frame.bottom - eps
+    }
+
+    /**
+     * Largest |offset| per axis. Larger than the frame: the frame stays covered.
+     * Smaller than the frame (shrunk): the video stays inside the frame.
+     */
     fun maxOffset(e: Edit, videoW: Int, videoH: Int, frameAspect: Float): Pair<Float, Float> {
         if (videoW == 0 || videoH == 0) return 0f to 0f
         val (rw, rh) = rotated(videoW, videoH, e.rotation)
-        // Work in units where the frame is (aspect x 1).
+        // Units where the frame is (aspect x 1).
         val s = max(frameAspect / rw, 1f / rh) * e.zoom
-        val mx = ((rw * s) / frameAspect - 1f) / 2f
-        val my = ((rh * s) - 1f) / 2f
-        return max(0f, mx) to max(0f, my)
+        val cw = (rw * s) / frameAspect // content width in frame widths
+        val ch = rh * s                 // content height in frame heights
+        return abs(cw - 1f) / 2f to abs(ch - 1f) / 2f
     }
 
     fun clamp(e: Edit, videoW: Int, videoH: Int, frameAspect: Float): Edit {
-        val z = e.zoom.coerceIn(Edit.MinZoom, Edit.MaxZoom)
-        val zoomed = e.copy(zoom = z)
+        val zoomed = e.copy(zoom = e.zoom.coerceIn(Edit.MinZoom, Edit.MaxZoom))
         val (mx, my) = maxOffset(zoomed, videoW, videoH, frameAspect)
         return zoomed.copy(offsetX = e.offsetX.coerceIn(-mx, mx), offsetY = e.offsetY.coerceIn(-my, my))
     }
