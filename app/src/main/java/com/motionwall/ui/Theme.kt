@@ -2,7 +2,7 @@ package com.motionwall.ui
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
-import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
@@ -11,62 +11,68 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** OLED black. Content floats on it. */
-val Ink = Color(0xFF000000)
+// ---- Palette (DESIGN.md v2). These six and nothing else. -------------------
+/** Canvas / background: soft ice-white. */
+val Canvas = Color(0xFFF5F9FC)
+/** Ink / primary text: navy. */
+val Ink = Color(0xFF12263A)
+/** Primary CTA fill. White text on it. */
+val NavyDeep = Color(0xFF163A5F)
+/** Accent: active, selected, handles, glyphs. Sparingly. */
+val Glacier = Color(0xFF7FB5DD)
+/** Chips, panels, trim track, placeholder fill. */
+val GlacierSoft = Color(0xFFD7E8F4)
+/** The only divider. */
+val Hairline = Color(0xFFE2ECF3)
 
-/** The one accent. Used for the primary action and nothing else. */
-val Lime = Color(0xFFC3F53C)
+/** Text on the navy CTA ("white text on it"). */
+val OnNavy = Color.White
 
-val Paper = Color(0xFFF5F5F2)
-val PaperMuted = Color(0x8CF5F5F2)   // ~55%
-val PaperFaint = Color(0x33F5F5F2)   // ~20%
+// Tones derived from the palette (alpha only — no new hues).
+val InkMuted = Ink.copy(alpha = 0.55f)
+/** Frosted white for secondary pills over video. */
+val Frost = Canvas.copy(alpha = 0.84f)
+/** Soft, blue-tinted shadow colour. Never grey. */
+val ShadowTint = NavyDeep.copy(alpha = 0.22f)
+/** Veil over the part of the video outside the crop frame. */
+val Veil = Canvas.copy(alpha = 0.78f)
 
-/** Ghost surfaces over video: dark glass, no border. */
-val Glass = Color(0x59000000)
+val ViewportRadius = 28.dp
+val PanelRadius = 28.dp
+val PillRadius = 24.dp
 
-val ViewportRadius = 32.dp
-val PillRadius = 28.dp
-
-/** System geometric sans (Roboto / Google Sans on device) — no bundled font. */
+/** System geometric sans — no bundled font. */
 private val Sans = FontFamily.SansSerif
 
+/** Three sizes only: title, lead, label. */
 object Type {
-    /** Quiet title. */
     val title = TextStyle(
-        fontFamily = Sans,
-        fontWeight = FontWeight.Medium,
-        fontSize = 15.sp,
-        letterSpacing = 0.4.sp,
-        color = PaperMuted,
+        fontFamily = Sans, fontWeight = FontWeight.Medium,
+        fontSize = 17.sp, letterSpacing = 0.sp, color = Ink,
     )
-
-    /** Everything else that speaks: labels, the empty-state line. */
-    val label = TextStyle(
-        fontFamily = Sans,
-        fontWeight = FontWeight.Medium,
-        fontSize = 15.sp,
-        letterSpacing = 0.1.sp,
-    )
-
     val lead = TextStyle(
-        fontFamily = Sans,
-        fontWeight = FontWeight.Normal,
-        fontSize = 22.sp,
-        letterSpacing = (-0.2).sp,
-        color = Paper,
+        fontFamily = Sans, fontWeight = FontWeight.Normal,
+        fontSize = 22.sp, letterSpacing = (-0.2).sp, color = Ink,
+    )
+    val label = TextStyle(
+        fontFamily = Sans, fontWeight = FontWeight.Medium,
+        fontSize = 14.sp, letterSpacing = 0.1.sp, color = Ink,
     )
 }
 
 @Composable
 fun MotionwallTheme(content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = darkColorScheme(
-            primary = Lime,
-            onPrimary = Ink,
-            background = Ink,
-            onBackground = Paper,
-            surface = Ink,
-            onSurface = Paper,
+        colorScheme = lightColorScheme(
+            primary = NavyDeep,
+            onPrimary = OnNavy,
+            secondary = Glacier,
+            background = Canvas,
+            onBackground = Ink,
+            surface = Canvas,
+            onSurface = Ink,
+            surfaceVariant = GlacierSoft,
+            outline = Hairline,
         ),
         typography = Typography(),
         content = content,
