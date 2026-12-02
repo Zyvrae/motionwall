@@ -43,10 +43,15 @@ class EditedPlayer(private val context: Context, val uri: Uri) : TextureView.Sur
     private var wantPlaying = true
     private var scrubbing = false
 
+    /** Edit as configured (framing always applies). */
     private var edit: Edit = Edit(uri.toString())
+    private var look: Look = Look()
+    /** Settings → Playback → loop whole video: ignore the trim. */
+    private var ignoreTrim = false
 
-    private fun end() = if (edit.trimEndMs <= 0L || edit.trimEndMs >= durationMs) durationMs else edit.trimEndMs
-    private fun trimmed() = edit.trimStartMs > 0L || end() < durationMs
+    private val trimStart get() = if (ignoreTrim) 0L else edit.trimStartMs
+    private fun end() = if (ignoreTrim || edit.trimEndMs <= 0L || edit.trimEndMs >= durationMs) durationMs else edit.trimEndMs
+    private fun trimmed() = trimStart > 0L || end() < durationMs
 
     fun attach(v: TextureView) {
         view = v
@@ -55,10 +60,14 @@ class EditedPlayer(private val context: Context, val uri: Uri) : TextureView.Sur
         if (v.isAvailable) v.surfaceTexture?.let { onSurfaceTextureAvailable(it, v.width, v.height) }
     }
 
-    /** Apply an edit (framing + playback). Cheap; call on every change. */
-    fun configure(e: Edit) {
+    /** Apply an edit (framing + playback) and look. Cheap; call on every change. */
+    fun configure(e: Edit, look: Look = Look(), ignoreTrim: Boolean = false) {
         val old = edit
+        val oldStart = trimStart
+        val oldEnd = end()
         edit = e
+        this.look = look
+        this.ignoreTrim = ignoreTrim
         pushFraming()
         val p = mp ?: return
         if (!prepared) return
@@ -66,9 +75,9 @@ class EditedPlayer(private val context: Context, val uri: Uri) : TextureView.Sur
         p.setVolume(vol, vol)
         p.isLooping = !trimmed()
         if (e.speed != old.speed) applySpeed()
-        if ((e.trimStartMs != old.trimStartMs || e.trimEndMs != old.trimEndMs) && !scrubbing) {
+        if ((trimStart != oldStart || end() != oldEnd) && !scrubbing) {
             val pos = p.currentPosition
-            if (pos < e.trimStartMs || pos > end()) seek(e.trimStartMs)
+            if (pos < trimStart || pos > end()) seek(trimStart)
         }
     }
 
@@ -77,7 +86,7 @@ class EditedPlayer(private val context: Context, val uri: Uri) : TextureView.Sur
         val r = renderer ?: return
         if (outW == 0 || outH == 0) return
         val frame = frameFor?.invoke(outW, outH) ?: RectF(0f, 0f, outW.toFloat(), outH.toFloat())
-        r.update(edit, frame, videoW, videoH)
+        r.update(edit, frame, videoW, videoH, look)
     }
 
     fun resume() {
@@ -104,7 +113,7 @@ class EditedPlayer(private val context: Context, val uri: Uri) : TextureView.Sur
     fun endScrub() {
         scrubbing = false
         if (!prepared) return
-        seek(edit.trimStartMs)
+        seek(trimStart)
         if (wantPlaying) play()
     }
 
@@ -143,7 +152,7 @@ class EditedPlayer(private val context: Context, val uri: Uri) : TextureView.Sur
         override fun run() {
             val p = mp
             if (p != null && prepared && !scrubbing && p.isPlaying && trimmed() && p.currentPosition >= end() - 40) {
-                seek(edit.trimStartMs)
+                seek(trimStart)
             }
             main.postDelayed(this, 30)
         }
@@ -170,7 +179,7 @@ class EditedPlayer(private val context: Context, val uri: Uri) : TextureView.Sur
             }
             setOnCompletionListener {
                 // Only reached when trimmed (otherwise isLooping handles it).
-                seek(edit.trimStartMs)
+                seek(trimStart)
                 if (wantPlaying && !scrubbing) play()
             }
             setOnPreparedListener {
@@ -180,7 +189,7 @@ class EditedPlayer(private val context: Context, val uri: Uri) : TextureView.Sur
                 val vol = if (edit.muted) 0f else 1f
                 it.setVolume(vol, vol)
                 it.isLooping = !trimmed()
-                if (edit.trimStartMs > 0L) seek(edit.trimStartMs)
+                if (trimStart > 0L) seek(trimStart)
                 if (wantPlaying && !scrubbing) play()
                 main.removeCallbacks(loopTick)
                 main.post(loopTick)

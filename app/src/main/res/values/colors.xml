@@ -1,6 +1,5 @@
 <resources>
-    <color name="abyss">#06102A</color>
-    <color name="navy">#0C1B48</color>
     <color name="glacier">#62A7EA</color>
-    <color name="snow">#EAF2FB</color>
+    <color name="navy">#0C1B48</color>
+    <color name="snow">#FFFFFF</color>
 </resources>

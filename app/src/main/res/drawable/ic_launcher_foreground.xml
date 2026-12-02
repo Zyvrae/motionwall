@@ -1,9 +1,9 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <!-- Navy phone frame with a Glacier edge, a Snow play mark inside. -->
-    <path android:fillColor="#0C1B48" android:strokeColor="#62A7EA" android:strokeWidth="2"
-        android:pathData="M45,29h18a9,9 0,0 1,9 9v32a9,9 0,0 1,-9 9h-18a9,9 0,0 1,-9 -9v-32a9,9 0,0 1,9 -9z"/>
-    <path android:fillColor="#EAF2FB"
-        android:pathData="M50,46.5v15l12,-7.5z"/>
+    <!-- The motionwall mark: a rounded screen holding a peak that reads as play and mountain. -->
+    <path android:strokeColor="#0C1B48" android:strokeWidth="3.60"
+        android:pathData="M47.64,35.16H60.36A6.72,6.72 0,0 1 67.08,41.88V66.12A6.72,6.72 0,0 1 60.36,72.84H47.64A6.72,6.72 0,0 1 40.92,66.12V41.88A6.72,6.72 0,0 1 47.64,35.16Z"/>
+    <path android:fillColor="#0C1B48" android:strokeColor="#0C1B48" android:strokeWidth="0.7"
+        android:strokeLineJoin="round" android:pathData="M45.67,62.26L56.98,45.74L62.93,62.26Z"/>
 </vector>

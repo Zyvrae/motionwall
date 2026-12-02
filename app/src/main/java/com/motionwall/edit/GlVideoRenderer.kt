@@ -27,10 +27,14 @@ import java.util.concurrent.atomic.AtomicBoolean
  * - The decoder renders into our own SurfaceTexture at the video's NATIVE size;
  *   the foreground samples that full-resolution frame directly. Nothing is
  *   downscaled except by the screen itself.
- * - When the edit shrinks the video below full cover, the gaps are filled with a
- *   blurred, scaled-up copy of the same frame: drawn into a small offscreen
- *   buffer (1/8 size), blurred in two separable passes, then stretched behind.
+ * - When the edit shrinks the video below full cover, the WHOLE output is first
+ *   painted with a blurred copy of the same live frame: scaled to cover the
+ *   output at 110%, drawn into a small offscreen buffer (1/8 size), gaussian-
+ *   blurred in separable passes (count/radius from [Look.blur]), dimmed, and
+ *   stretched edge-to-edge with a soft vignette. It always samples real video
+ *   pixels and always covers every pixel, so there are never flat bands.
  *   One decoder, drawn twice: no second player.
+ * - [Look.wallpaperDim] darkens everything (wallpaper dimming setting).
  * - Output can be a TextureView's surface (app) or a wallpaper's SurfaceHolder
  *   surface (Phase 2). The same [Framing] math is used for both.
  *
@@ -44,7 +48,7 @@ class GlVideoRenderer(
     private val onFirstFrame: () -> Unit,
 ) : SurfaceTexture.OnFrameAvailableListener {
 
-    private class State(val edit: Edit, val frame: RectF, val videoW: Int, val videoH: Int)
+    private class State(val edit: Edit, val frame: RectF, val videoW: Int, val videoH: Int, val look: Look)
 
     private val thread = HandlerThread("motionwall-gl").apply { start() }
     private val gl = Handler(thread.looper)
@@ -78,8 +82,8 @@ class GlVideoRenderer(
     }
 
     /** New framing/edit or output/video size. Redraws the current frame. */
-    fun update(edit: Edit, frame: RectF, videoW: Int, videoH: Int) {
-        state = State(edit, RectF(frame), videoW, videoH)
+    fun update(edit: Edit, frame: RectF, videoW: Int, videoH: Int, look: Look) {
+        state = State(edit, RectF(frame), videoW, videoH, look)
         requestRender()
     }
 
@@ -199,10 +203,11 @@ class GlVideoRenderer(
 
         val s = state
         if (hasFrame && s != null && s.videoW > 0 && s.videoH > 0) {
-            if (Framing.leavesGaps(s.frame, s.videoW, s.videoH, s.edit)) drawBlurredFill(s, outW, outH)
+            val keep = 1f - s.look.wallpaperDim.coerceIn(0f, 0.9f)
+            if (Framing.leavesGaps(s.frame, s.videoW, s.videoH, s.edit)) drawBlurredFill(s, outW, outH, keep)
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
             GLES20.glViewport(0, 0, outW, outH)
-            drawVideo(Framing.contentMatrix(s.frame, s.videoW, s.videoH, s.edit), s, outW, outH, dim = 1f)
+            drawVideo(Framing.contentMatrix(s.frame, s.videoW, s.videoH, s.edit), s, outW, outH, dim = keep)
         }
         EGL14.eglSwapBuffers(display, eglSurface)
 
@@ -230,45 +235,48 @@ class GlVideoRenderer(
         drawQuad(oesProgram)
     }
 
-    private fun drawBlurredFill(s: State, outW: Int, outH: Int) {
-        val f = s.frame
-        val bw = (f.width() / 8f).toInt().coerceAtLeast(8)
-        val bh = (f.height() / 8f).toInt().coerceAtLeast(8)
+    private fun drawBlurredFill(s: State, outW: Int, outH: Int, keep: Float) {
+        // Small buffer: 1/8 of the output, which is where the softness comes from.
+        val bw = (outW / 8).coerceIn(8, 320)
+        val bh = (outH / 8).coerceIn(8, 320)
         ensureFbos(bw, bh)
 
-        // 1. The video covering the frame (zoom 1, centred), drawn small into FBO 0.
+        // 1. The live frame scaled to cover the WHOLE output at 110%, centred, same rotation.
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbo[0])
         GLES20.glViewport(0, 0, bw, bh)
-        val cover = s.edit.copy(zoom = 1f, offsetX = 0f, offsetY = 0f)
+        val cover = s.edit.copy(zoom = 1.1f, offsetX = 0f, offsetY = 0f)
         val small = RectF(0f, 0f, bw.toFloat(), bh.toFloat())
         drawVideo(Framing.contentMatrix(small, s.videoW, s.videoH, cover), s, bw, bh, dim = 1f)
 
-        // 2. Separable gaussian, twice, ping-ponging between the two buffers.
+        // 2. Separable gaussian, ping-ponging. Intensity sets both passes and radius.
+        val blur = s.look.blur.coerceIn(0f, 1f)
+        val passes = 1 + (blur * 3f + 0.5f).toInt()
+        val radius = 1f + blur * 2f
         val full = floatArrayOf(-1f, 1f, -1f, -1f, 1f, 1f, 1f, -1f)
         val uv = floatArrayOf(0f, 1f, 0f, 0f, 1f, 1f, 1f, 0f)
-        repeat(2) {
-            blurPass(fboTex[0], fbo[1], 1f / bw, 0f, full, uv, 1f)
-            blurPass(fboTex[1], fbo[0], 0f, 1f / bh, full, uv, 1f)
+        repeat(passes) {
+            blurPass(fboTex[0], fbo[1], radius / bw, 0f, full, uv)
+            blurPass(fboTex[1], fbo[0], 0f, radius / bh, full, uv)
         }
 
-        // 3. Stretch it over the frame, slightly dimmed so the sharp video stands forward.
+        // 3. Stretch edge-to-edge over the whole output, dimmed, with a soft vignette.
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
         GLES20.glViewport(0, 0, outW, outH)
-        val pts = floatArrayOf(f.left, f.top, f.left, f.bottom, f.right, f.top, f.right, f.bottom)
-        loadQuad(pts, uv, outW, outH)
-        useBlur(fboTex[0], 0f, 0f, 0.72f)
+        loadNdcQuad(full, uv)
+        val dim = (1f - s.look.backgroundDim.coerceIn(0f, 0.9f)) * keep
+        useBlur(fboTex[0], 0f, 0f, dim, vignette = 0.35f)
         drawQuad(blurProgram)
     }
 
-    private fun blurPass(src: Int, dst: Int, dx: Float, dy: Float, ndc: FloatArray, uv: FloatArray, dim: Float) {
+    private fun blurPass(src: Int, dst: Int, dx: Float, dy: Float, ndc: FloatArray, uv: FloatArray) {
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, dst)
         GLES20.glViewport(0, 0, fboW, fboH)
         loadNdcQuad(ndc, uv)
-        useBlur(src, dx, dy, dim)
+        useBlur(src, dx, dy, 1f, vignette = 0f)
         drawQuad(blurProgram)
     }
 
-    private fun useBlur(tex: Int, dx: Float, dy: Float, dim: Float) {
+    private fun useBlur(tex: Int, dx: Float, dy: Float, dim: Float, vignette: Float) {
         GLES20.glUseProgram(blurProgram)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex)
@@ -276,6 +284,7 @@ class GlVideoRenderer(
         GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(blurProgram, "uTexM"), 1, false, IDENTITY, 0)
         GLES20.glUniform2f(GLES20.glGetUniformLocation(blurProgram, "uStep"), dx, dy)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(blurProgram, "uDim"), dim)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(blurProgram, "uVig"), vignette)
     }
 
     /** Pixel-space corners (y down) → NDC, interleaved with uv. */
@@ -397,12 +406,14 @@ class GlVideoRenderer(
         """
 
         // 9-tap gaussian using linear sampling (5 fetches). uStep = 0 → plain copy.
+        // uVig > 0 darkens softly toward the edges (only on the final composite).
         const val FS_BLUR = """
             precision mediump float;
             varying vec2 vTex;
             uniform sampler2D uTex;
             uniform vec2 uStep;
             uniform float uDim;
+            uniform float uVig;
             void main() {
                 vec2 o1 = uStep * 1.3846153846;
                 vec2 o2 = uStep * 3.2307692308;
@@ -411,7 +422,9 @@ class GlVideoRenderer(
                 c += texture2D(uTex, vTex - o1) * 0.3162162162;
                 c += texture2D(uTex, vTex + o2) * 0.0702702703;
                 c += texture2D(uTex, vTex - o2) * 0.0702702703;
-                gl_FragColor = vec4(c.rgb * uDim, 1.0);
+                float d = length((vTex - 0.5) * 2.0);
+                float v = 1.0 - uVig * smoothstep(0.55, 1.45, d);
+                gl_FragColor = vec4(c.rgb * uDim * v, 1.0);
             }
         """
     }

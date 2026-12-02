@@ -43,7 +43,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -56,8 +55,11 @@ import kotlin.math.abs
 
 private const val FRAMES = 8
 
+/** Veil over the parts of the strip that won't play: white on a white panel. */
+private val TrimVeil = Snow.copy(alpha = 0.72f)
+
 /**
- * Trim: a filmstrip with two glacier handles. Dragging a handle scrubs the
+ * Trim: a filmstrip with two navy handles. Dragging a handle scrubs the
  * video to that point; letting go loops the selection from its start.
  */
 @Composable
@@ -70,7 +72,6 @@ fun Filmstrip(
     onChange: (start: Long, end: Long) -> Unit,
 ) {
     val context = LocalContext.current
-    val view = LocalView.current
     val motion = LocalMotion.current
     val density = LocalDensity.current
 
@@ -105,7 +106,7 @@ fun Filmstrip(
 
     Column {
         Row(Modifier.fillMaxWidth()) {
-            BasicText("${clock(startMs)} – ${clock(endMs)}", style = Type.label.copy(color = Frost))
+            BasicText("${clock(startMs)} – ${clock(endMs)}", style = Type.label.copy(color = Navy62))
             Spacer(Modifier.weight(1f))
             BasicText("${seconds(endMs - startMs)} loop", style = Type.label)
         }
@@ -122,8 +123,7 @@ fun Filmstrip(
                     detectDragGestures(
                         onDragStart = { o ->
                             dragging = if (abs(o.x - xOf(start)) <= abs(o.x - xOf(end))) 0 else 1
-                            Haptics.clock(view)
-                            player.beginScrub()
+                                            player.beginScrub()
                         },
                         onDrag = { change, _ ->
                             change.consume()
@@ -141,7 +141,7 @@ fun Filmstrip(
                     )
                 },
         ) {
-            Row(Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp)).background(Abyss)) {
+            Row(Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp)).background(Frost)) {
                 frames.forEach { f -> FrameTile(f, motion, Modifier.weight(1f)) }
             }
             Canvas(Modifier.fillMaxSize()) {
@@ -153,22 +153,22 @@ fun Filmstrip(
                 val r = 14.dp.toPx()
                 val handle = 14.dp.toPx()
                 // Veil the parts that won't play.
-                if (sx > 0f) drawRoundRect(Veil, Offset.Zero, Size(sx + handle, h), CornerRadius(r))
-                if (ex < w) drawRoundRect(Veil, Offset(ex - handle, 0f), Size(w - ex + handle, h), CornerRadius(r))
+                if (sx > 0f) drawRoundRect(TrimVeil, Offset.Zero, Size(sx + handle, h), CornerRadius(r))
+                if (ex < w) drawRoundRect(TrimVeil, Offset(ex - handle, 0f), Size(w - ex + handle, h), CornerRadius(r))
                 // Selection: glacier outline + two handles.
                 val stroke = 3.dp.toPx()
                 drawRoundRect(
-                    Glacier, Offset(sx + stroke / 2, stroke / 2), Size(ex - sx - stroke, h - stroke),
+                    Navy, Offset(sx + stroke / 2, stroke / 2), Size(ex - sx - stroke, h - stroke),
                     CornerRadius(r), style = Stroke(stroke),
                 )
-                drawRoundRect(Glacier, Offset(sx, 0f), Size(handle, h), CornerRadius(r, r))
-                drawRoundRect(Glacier, Offset(ex - handle, 0f), Size(handle, h), CornerRadius(r, r))
-                grip(Offset(sx + handle / 2, h / 2), Abyss)
-                grip(Offset(ex - handle / 2, h / 2), Abyss)
+                drawRoundRect(Navy, Offset(sx, 0f), Size(handle, h), CornerRadius(r, r))
+                drawRoundRect(Navy, Offset(ex - handle, 0f), Size(handle, h), CornerRadius(r, r))
+                grip(Offset(sx + handle / 2, h / 2), Snow)
+                grip(Offset(ex - handle / 2, h / 2), Snow)
                 // Playhead.
                 if (dragging < 0) {
                     val px = (position.toFloat() / durationMs * w).coerceIn(sx + handle, ex - handle)
-                    drawLine(Snow, Offset(px, 6.dp.toPx()), Offset(px, h - 6.dp.toPx()), 2.dp.toPx(), StrokeCap.Round)
+                    drawLine(Navy, Offset(px, 6.dp.toPx()), Offset(px, h - 6.dp.toPx()), 2.dp.toPx(), StrokeCap.Round)
                 }
             }
         }
@@ -179,7 +179,7 @@ fun Filmstrip(
 private fun FrameTile(frame: ImageBitmap?, motion: Motion, modifier: Modifier) {
     val alpha = remember { Animatable(0f) }
     LaunchedEffect(frame) { if (frame != null) alpha.animateTo(1f, motion.calm()) }
-    Box(modifier.fillMaxHeight().background(Abyss)) {
+    Box(modifier.fillMaxHeight().background(Frost)) {
         if (frame != null) {
             Image(
                 frame, contentDescription = null, contentScale = ContentScale.Crop,

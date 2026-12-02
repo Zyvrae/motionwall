@@ -43,12 +43,12 @@ import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.motionwall.edit.Edit
 import com.motionwall.edit.Framing
+import com.motionwall.edit.Look
 import java.util.Locale
 import kotlin.math.min
 
@@ -66,17 +66,21 @@ private fun frameRect(w: Float, h: Float, aspect: Float, inset: Float): RectF {
 
 /**
  * Editor. Reframe by gesture inside a screen-aspect crop frame; Trim and More
- * in a glacier panel below. Done saves the parameters (no re-encode); Back
+ * in a white panel below. Done saves the parameters (no re-encode); Back
  * discards them.
+ *
+ * [fitOnOpen]: a freshly picked video under Settings → "Fit with blur" opens
+ * already shrunk so the whole video shows, with the blurred fill behind.
  */
 @Composable
 fun EditorScreen(
     initial: Edit,
     screenAspect: Float,
+    fitOnOpen: Boolean,
+    look: Look,
     onBack: () -> Unit,
     onDone: (Edit) -> Unit,
 ) {
-    val view = LocalView.current
     val motion = LocalMotion.current
     val insetPx = with(LocalDensity.current) { FrameInset.toPx() }
 
@@ -88,16 +92,26 @@ fun EditorScreen(
 
     val player = rememberEditedPlayer(initial.parsedUri)
     SideEffect {
-        player.onVideoSize = { w, h -> videoW = w; videoH = h; draft = Framing.clamp(draft, w, h, screenAspect) }
+        player.onVideoSize = { w, h ->
+            val first = videoW == 0
+            videoW = w; videoH = h
+            val start = if (first && fitOnOpen) draft.copy(zoom = Framing.containZoom(w, h, draft.rotation, screenAspect)) else draft
+            draft = Framing.clamp(start, w, h, screenAspect)
+        }
         player.onDuration = { duration = it }
     }
 
     fun update(e: Edit) { draft = Framing.clamp(e, videoW, videoH, screenAspect) }
+    /** Reset follows the fit-mode setting: cover (1×) or whole-video fit. */
+    fun resetFraming() {
+        val z = if (fitOnOpen) Framing.containZoom(videoW, videoH, draft.rotation, screenAspect) else 1f
+        update(draft.copy(zoom = z, offsetX = 0f, offsetY = 0f))
+    }
     val current by rememberUpdatedState(draft)
     val effectiveEnd = if (draft.trimEndMs <= 0L || draft.trimEndMs > duration) duration else draft.trimEndMs
 
     Column(Modifier.fillMaxSize()) {
-        Box(Modifier.padding(horizontal = 24.dp)) { TopBar("Edit", onBack = onBack) }
+        Box(Modifier.padding(horizontal = 12.dp)) { TopBar(Lead.Back, onBack, title = "Edit") }
 
         // ---- Working frame -------------------------------------------------
         Box(
@@ -105,8 +119,8 @@ fun EditorScreen(
                 .weight(1f)
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 8.dp)
-                .clip(RoundedCornerShape(PanelRadius))
-                .background(Navy)
+                .clip(RoundedCornerShape(CardRadius))
+                .background(GlacierDeep)
                 .semantics { contentDescription = "Reframe. Pinch to zoom, drag to move, double-tap to reset." }
                 .pointerInput(screenAspect) {
                     detectTransformGestures { centroid, pan, zoom, _ ->
@@ -118,22 +132,20 @@ fun EditorScreen(
                                 zoomBy = zoom,
                                 cx = (centroid.x - f.centerX()) / f.width(),
                                 cy = (centroid.y - f.centerY()) / f.height(),
+                                minZoom = Framing.minZoom(videoW, videoH, current.rotation, screenAspect),
                             )
                         )
                     }
                 }
                 .pointerInput(Unit) {
-                    detectTapGestures(onDoubleTap = {
-                        Haptics.tick(view)
-                        update(current.copy(zoom = 1f, offsetX = 0f, offsetY = 0f))
-                    })
+                    detectTapGestures(onDoubleTap = { resetFraming() })
                 },
         ) {
             VideoTexture(
-                player, draft, Modifier.fillMaxSize(),
+                player, draft, Modifier.fillMaxSize(), look = look,
                 frame = { vw, vh -> frameRect(vw.toFloat(), vh.toFloat(), screenAspect, insetPx) },
             )
-            // Veil outside the crop frame + a Glacier outline: shows exactly what the wallpaper keeps.
+            // Veil outside the crop frame + a navy outline: shows exactly what the wallpaper keeps.
             Canvas(Modifier.fillMaxSize()) {
                 val f = frameRect(size.width, size.height, screenAspect, insetPx)
                 val r = CropRadius.toPx()
@@ -144,7 +156,7 @@ fun EditorScreen(
                 }
                 drawPath(hole, Veil)
                 drawRoundRect(
-                    Glacier, Offset(f.left, f.top), androidx.compose.ui.geometry.Size(f.width(), f.height()),
+                    Navy, Offset(f.left, f.top), androidx.compose.ui.geometry.Size(f.width(), f.height()),
                     CornerRadius(r), style = Stroke(1.5.dp.toPx()),
                 )
             }
@@ -155,8 +167,9 @@ fun EditorScreen(
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
-                .clip(RoundedCornerShape(PanelRadius))
-                .background(Navy)
+                .softShadow(10.dp, CardRadius)
+                .clip(RoundedCornerShape(CardRadius))
+                .background(Snow)
                 .padding(16.dp),
         ) {
             Segmented(listOf("Frame", "Trim", "More"), tab, { tab = it })
@@ -168,7 +181,7 @@ fun EditorScreen(
                 modifier = Modifier.fillMaxWidth().height(100.dp),
             ) { t ->
                 when (t) {
-                    0 -> FramePanel(draft, onReset = { update(draft.copy(zoom = 1f, offsetX = 0f, offsetY = 0f)) })
+                    0 -> FramePanel(draft, onReset = ::resetFraming)
                     1 -> Filmstrip(
                         uri = draft.parsedUri, player = player, durationMs = duration,
                         startMs = draft.trimStartMs.coerceAtMost(effectiveEnd), endMs = effectiveEnd,
@@ -192,7 +205,7 @@ fun EditorScreen(
 @Composable
 private fun FramePanel(draft: Edit, onReset: () -> Unit) {
     Column {
-        BasicText("Pinch to zoom in or shrink, drag to move.", style = Type.label.copy(color = Frost))
+        BasicText("Pinch to zoom in or shrink, drag to move.", style = Type.label.copy(color = Navy62))
         Spacer(Modifier.height(16.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             BasicText(String.format(Locale.US, "Zoom %.1f×", draft.zoom), style = Type.label)

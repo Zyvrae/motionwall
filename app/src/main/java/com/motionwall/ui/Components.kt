@@ -1,39 +1,40 @@
 package com.motionwall.ui
 
-import android.os.Build
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.BlurredEdgeTreatment
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -43,72 +44,82 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 
-// ---- Top bar -------------------------------------------------------------------
+/** Soft, blue-tinted shadow. Never grey, never harsh. */
+fun Modifier.softShadow(elevation: Dp, radius: Dp): Modifier =
+    shadow(elevation, RoundedCornerShape(radius), clip = false, ambientColor = ShadowTint, spotColor = ShadowTint)
+
+// ---- Top bar ---------------------------------------------------------------------
+
+enum class Lead { Menu, Back }
 
 /**
- * Left: back arrow (or [leading] content, e.g. the wordmark). Centre: optional
- * quiet title. Right: optional help (?) button.
+ * Left: ☰ (opens the drawer) or ‹ (back). Then either the wordmark or a page
+ * title in the display face. [onWordmarkPlaced] lets the splash morph land on it.
  */
 @Composable
 fun TopBar(
+    lead: Lead,
+    onLead: () -> Unit,
     title: String? = null,
-    onBack: (() -> Unit)? = null,
-    onHelp: (() -> Unit)? = null,
-    leading: (@Composable () -> Unit)? = null,
+    wordmarkAlpha: Float = 1f,
+    onWordmarkPlaced: ((LayoutCoordinates) -> Unit)? = null,
 ) {
-    Box(Modifier.fillMaxWidth().height(56.dp), contentAlignment = Alignment.Center) {
-        Box(Modifier.align(Alignment.CenterStart)) {
-            when {
-                onBack != null -> IconButton("Back", onBack) { BackGlyph(Modifier.size(20.dp)) }
-                leading != null -> leading()
-            }
+    Row(
+        Modifier.fillMaxWidth().height(60.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(if (lead == Lead.Menu) "Open menu" else "Back", onLead) {
+            if (lead == Lead.Menu) MenuGlyph(Modifier.size(22.dp)) else BackGlyph(Modifier.size(22.dp))
         }
-        if (title != null) BasicText(title, style = Type.label.copy(color = Frost))
-        if (onHelp != null) {
-            Box(Modifier.align(Alignment.CenterEnd)) {
-                IconButton("How motionwall works", onHelp) { HelpGlyph(Modifier.size(26.dp)) }
-            }
+        Spacer(Modifier.width(6.dp))
+        if (title != null) {
+            BasicText(title, style = Type.title)
+        } else {
+            BasicText(
+                "motionwall",
+                style = Type.title.copy(color = Navy.copy(alpha = wordmarkAlpha)),
+                modifier = if (onWordmarkPlaced != null) Modifier.onGloballyPositioned(onWordmarkPlaced) else Modifier,
+            )
         }
     }
 }
 
 @Composable
 private fun IconButton(description: String, onClick: () -> Unit, glyph: @Composable () -> Unit) {
-    val view = LocalView.current
     val interaction = remember { MutableInteractionSource() }
     Box(
         Modifier
             .size(44.dp)
             .pressScale(interaction)
-            .clip(RoundedCornerShape(22.dp))
-            .clickable(interaction, indication = null, role = Role.Button) { Haptics.tick(view); onClick() }
+            .clip(CircleShape)
+            .clickable(interaction, indication = null, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
     ) { glyph() }
 }
 
-@Composable
-fun Wordmark() {
-    BasicText("motionwall", style = Type.title)
-}
-
-// ---- Pills, chips, segmented ---------------------------------------------------
+// ---- Buttons ---------------------------------------------------------------------
 
 enum class PillStyle {
-    /** Glacier fill, Abyss text. The one strong action on a screen. */
+    /** Navy fill, white text. The one primary action per screen. */
     Primary,
-    /** Frosted navy over video. */
-    Glass,
-    /** Abyss on a Navy panel. */
-    Quiet,
+    /** Snow fill, navy text. Secondary, e.g. over video. */
+    Snow,
 }
 
 @Composable
@@ -117,63 +128,55 @@ fun Pill(
     style: PillStyle,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    /** Light tick on press; pass false when the caller plays its own (e.g. confirm). */
-    haptic: Boolean = true,
 ) {
-    val view = LocalView.current
     val interaction = remember { MutableInteractionSource() }
     val (bg, fg) = when (style) {
-        PillStyle.Primary -> Glacier to Abyss
-        PillStyle.Glass -> NavyGlass to Snow
-        PillStyle.Quiet -> Abyss to Snow
+        PillStyle.Primary -> Navy to Snow
+        PillStyle.Snow -> Snow to Navy
     }
     Box(
         modifier
             .pressScale(interaction)
-            .height(54.dp)
+            .softShadow(if (style == PillStyle.Primary) 12.dp else 6.dp, PillRadius)
+            .height(56.dp)
             .clip(RoundedCornerShape(PillRadius))
             .background(bg)
-            .clickable(interaction, indication = null, role = Role.Button) {
-                if (haptic) Haptics.tick(view)
-                onClick()
-            }
-            .padding(horizontal = 24.dp),
+            .clickable(interaction, indication = null, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 28.dp),
         contentAlignment = Alignment.Center,
     ) {
         BasicText(text, style = Type.label.copy(color = fg, textAlign = TextAlign.Center), maxLines = 1)
     }
 }
 
-/** Small selectable chip on a Navy panel. Selected = Glacier-200; idle = Abyss. */
+/** Selectable chip on a white panel. Selected = Glacier-Deep + white; idle = Frost. */
 @Composable
 fun Chip(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val view = LocalView.current
     val interaction = remember { MutableInteractionSource() }
     Box(
         modifier
             .pressScale(interaction)
             .height(40.dp)
             .clip(RoundedCornerShape(20.dp))
-            .background(if (selected) Glacier200 else Abyss)
-            .clickable(interaction, indication = null, role = Role.Button) { Haptics.tick(view); onClick() }
+            .background(if (selected) GlacierDeep else Frost)
+            .clickable(interaction, indication = null, role = Role.Button, onClick = onClick)
             .padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center,
     ) {
-        BasicText(text, style = Type.label.copy(color = if (selected) Abyss else Snow), maxLines = 1)
+        BasicText(text, style = Type.label.copy(color = if (selected) Snow else Navy), maxLines = 1)
     }
 }
 
-/** Equal-width segmented control; the thumb slides on a no-bounce spring. */
+/** Equal-width segmented control on Frost; the Glacier-Deep thumb slides on a no-bounce spring. */
 @Composable
 fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
     val motion = LocalMotion.current
-    val view = LocalView.current
     BoxWithConstraints(
         modifier
             .fillMaxWidth()
             .height(44.dp)
             .clip(RoundedCornerShape(22.dp))
-            .background(Abyss)
+            .background(Frost)
             .padding(4.dp),
     ) {
         val segW = maxWidth / options.size
@@ -184,7 +187,7 @@ fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit, mod
                 .width(segW)
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(18.dp))
-                .background(Glacier200),
+                .background(GlacierDeep),
         )
         Row(Modifier.fillMaxWidth().fillMaxHeight()) {
             options.forEachIndexed { i, label ->
@@ -193,161 +196,217 @@ fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit, mod
                         .width(segW)
                         .fillMaxHeight()
                         .clickable(remember { MutableInteractionSource() }, indication = null, role = Role.Tab) {
-                            if (i != selected) { Haptics.clock(view); onSelect(i) }
+                            if (i != selected) onSelect(i)
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    BasicText(label, style = Type.label.copy(color = if (i == selected) Abyss else Frost))
+                    BasicText(label, style = Type.label.copy(color = if (i == selected) Snow else Navy62), maxLines = 1)
                 }
             }
         }
     }
 }
 
-// ---- The hero: a phone-shaped frame with a glacier edge-glow -------------------
+/** Slider: Frost track, Glacier-Deep fill, white thumb. Tap or drag anywhere on it. */
+@Composable
+fun Slider(
+    value: Float,
+    onChange: (Float) -> Unit,
+    description: String,
+    valueLabel: String,
+    modifier: Modifier = Modifier,
+) {
+    val v = value.coerceIn(0f, 1f)
+    BoxWithConstraints(
+        modifier
+            .fillMaxWidth()
+            .height(36.dp)
+            .semantics {
+                contentDescription = description
+                stateDescription = valueLabel
+                progressBarRangeInfo = ProgressBarRangeInfo(v, 0f..1f)
+                setProgress { onChange(it.coerceIn(0f, 1f)); true }
+            }
+            .pointerInput(Unit) { detectTapGestures { onChange((it.x / size.width).coerceIn(0f, 1f)) } }
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures { change, _ ->
+                    change.consume()
+                    onChange((change.position.x / size.width).coerceIn(0f, 1f))
+                }
+            },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        val thumb = 24.dp
+        Canvas(Modifier.fillMaxWidth().height(6.dp)) {
+            val r = CornerRadius(size.height / 2)
+            drawRoundRect(Frost, cornerRadius = r)
+            drawRoundRect(GlacierDeep, size = Size(size.width * v, size.height), cornerRadius = r)
+        }
+        Box(
+            Modifier
+                .offset(x = (maxWidth - thumb) * v)
+                .size(thumb)
+                .shadow(4.dp, CircleShape, ambientColor = ShadowTint, spotColor = ShadowTint)
+                .clip(CircleShape)
+                .background(Snow)
+                .border(2.dp, GlacierDeep, CircleShape),
+        )
+    }
+}
 
-/** The landing glow settles in once per app launch. */
-private object GlowOnce { var played = false }
+/** On/off switch: Glacier-Deep track when on, Frost when off; white thumb. */
+@Composable
+fun Toggle(checked: Boolean, onChange: (Boolean) -> Unit, description: String) {
+    val motion = LocalMotion.current
+    val x by animateDpAsState(if (checked) 22.dp else 2.dp, motion.quick(), label = "toggle")
+    Box(
+        Modifier
+            .size(width = 52.dp, height = 32.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (checked) GlacierDeep else Frost)
+            .border(1.dp, Hairline, RoundedCornerShape(16.dp))
+            .clickable(remember { MutableInteractionSource() }, indication = null, role = Role.Switch) {
+                onChange(!checked)
+            }
+            .semantics {
+                contentDescription = description
+                stateDescription = if (checked) "On" else "Off"
+            },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Box(Modifier.offset(x = x).size(28.dp).clip(CircleShape).background(Snow))
+    }
+}
+
+// ---- Cards -------------------------------------------------------------------------
+
+/** White card floating on the glacier field. Optional tap target (the whole card). */
+@Composable
+fun Card(
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+    clickLabel: String? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    Column(
+        modifier
+            .fillMaxWidth()
+            .then(if (onClick != null) Modifier.pressScale(interaction, 0.985f) else Modifier)
+            .softShadow(10.dp, CardRadius)
+            .clip(RoundedCornerShape(CardRadius))
+            .background(Snow)
+            .then(
+                if (onClick != null) Modifier.clickable(
+                    interaction, indication = null, role = Role.Button, onClickLabel = clickLabel, onClick = onClick,
+                ) else Modifier
+            )
+            .padding(20.dp),
+        content = content,
+    )
+}
+
+@Composable
+fun HairlineDivider(modifier: Modifier = Modifier) {
+    Box(modifier.fillMaxWidth().height(1.dp).background(Hairline))
+}
+
+/** Page section heading in the display face. */
+@Composable
+fun SectionTitle(text: String, modifier: Modifier = Modifier) {
+    BasicText(text, style = Type.title, modifier = modifier.padding(top = 28.dp, bottom = 12.dp))
+}
+
+// ---- The hero: a phone-shaped device frame -----------------------------------------
 
 /**
- * Phone-shaped device frame on Navy with a soft Glacier edge-glow.
- * [settle] = animate the glow in (landing, once per launch); otherwise it's static.
+ * Phone-shaped frame dropped onto the field like a photograph: white bezel,
+ * hairline navy edge, soft blue shadow. Display only — never a tap target.
  */
 @Composable
 fun DeviceFrame(
     aspect: Float,
     modifier: Modifier = Modifier,
-    settle: Boolean = false,
-    glowStrength: Float = 1f,
-    onClick: (() -> Unit)? = null,
-    clickLabel: String? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    val motion = LocalMotion.current
-    val view = LocalView.current
-    val animate = settle && !GlowOnce.played && !motion.reduced
-    val glow = remember { Animatable(if (animate) 0f else 1f) }
-    LaunchedEffect(Unit) {
-        if (animate) {
-            GlowOnce.played = true
-            glow.animateTo(1f, spring(Spring.DampingRatioNoBouncy, Spring.StiffnessVeryLow))
-        } else if (settle) {
-            GlowOnce.played = true
-        }
-    }
-    val shape = RoundedCornerShape(FrameRadius)
-    val interaction = remember { MutableInteractionSource() }
-
-    Box(modifier.aspectRatio(aspect, matchHeightConstraintsFirst = true)) {
-        GlowLayer(Modifier.matchParentSize(), { glow.value * glowStrength })
-        Box(
-            Modifier
-                .matchParentSize()
-                .then(if (onClick != null) Modifier.pressScale(interaction, pressed = 0.985f) else Modifier)
-                .clip(shape)
-                .background(Navy)
-                .then(
-                    if (onClick != null) Modifier.clickable(
-                        interaction, indication = null, role = Role.Button, onClickLabel = clickLabel,
-                    ) { Haptics.tick(view); onClick() } else Modifier
-                ),
-            content = content,
-        )
-        // Crisp edge on top of the content so the frame reads even over bright video.
-        Box(
-            Modifier
-                .matchParentSize()
-                .graphicsLayer { alpha = 0.35f + 0.45f * glow.value * glowStrength }
-                .border(1.dp, Glacier, shape),
-        )
+    val outer = RoundedCornerShape(FrameRadius)
+    val inner = RoundedCornerShape(FrameRadius - 5.dp)
+    Box(
+        modifier
+            .aspectRatio(aspect, matchHeightConstraintsFirst = true)
+            .softShadow(22.dp, FrameRadius)
+            .clip(outer)
+            .background(Snow)
+            .border(1.dp, Hairline, outer)
+            .padding(5.dp),
+    ) {
+        Box(Modifier.fillMaxSize().clip(inner).background(GlacierDeep), content = content)
     }
 }
+
+// ---- Logo mark -------------------------------------------------------------------
 
 /**
- * The glow: on API 31+ a blurred Glacier outline; older devices get a few
- * fading concentric outlines approximating the same falloff.
+ * The mark: a rounded "screen" holding a triangle that reads as both a play ▶
+ * (it leans forward) and a mountain ▲ (flat base, peak). Navy, or Snow knocked out.
  */
 @Composable
-private fun GlowLayer(modifier: Modifier, strength: () -> Float) {
-    if (Build.VERSION.SDK_INT >= 31) {
-        Box(
-            modifier
-                .graphicsLayer { alpha = strength() }
-                .blur(26.dp, BlurredEdgeTreatment.Unbounded)
-                .drawBehind {
-                    val r = FrameRadius.toPx()
-                    drawRoundRect(Glacier.copy(alpha = 0.85f), cornerRadius = CornerRadius(r), style = Stroke(5.dp.toPx()))
-                },
-        )
-    } else {
-        Box(
-            modifier.drawBehind {
-                val s = strength()
-                if (s <= 0f) return@drawBehind
-                val r = FrameRadius.toPx()
-                val step = 2.5.dp.toPx()
-                for (i in 1..8) {
-                    val d = i * step
-                    val a = 0.16f * s * (1f - i / 9f) * (1f - i / 9f)
-                    drawRoundRect(
-                        Glacier.copy(alpha = a),
-                        topLeft = Offset(-d, -d),
-                        size = Size(size.width + 2 * d, size.height + 2 * d),
-                        cornerRadius = CornerRadius(r + d),
-                        style = Stroke(step),
-                    )
-                }
-            },
-        )
+fun Mark(modifier: Modifier = Modifier, color: Color = Navy) {
+    Canvas(modifier) { drawMark(color) }
+}
+
+fun DrawScope.drawMark(color: Color) {
+    val w = size.width
+    val h = size.height
+    // Screen: portrait rounded rect, centred.
+    val sw = w * 0.62f
+    val sh = h * 0.86f
+    val l = (w - sw) / 2f
+    val t = (h - sh) / 2f
+    val stroke = w * 0.075f
+    drawRoundRect(
+        color, Offset(l + stroke / 2, t + stroke / 2), Size(sw - stroke, sh - stroke),
+        CornerRadius(w * 0.14f), style = Stroke(stroke),
+    )
+    // Peak: flat base, apex pushed right of centre so it also reads as ▶.
+    val baseY = t + sh * 0.70f
+    val p = Path().apply {
+        moveTo(l + sw * 0.22f, baseY)
+        lineTo(l + sw * 0.60f, t + sh * 0.30f)
+        lineTo(l + sw * 0.80f, baseY)
+        close()
+    }
+    drawPath(p, color, style = Stroke(stroke * 0.2f, join = StrokeJoin.Round))
+    drawPath(p, color)
+}
+
+// ---- Glyphs (drawn, so no icon library) ------------------------------------------
+
+private fun DrawScope.roundStroke() = Stroke(width = 2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+@Composable
+fun MenuGlyph(modifier: Modifier = Modifier, color: Color = Navy) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val s = roundStroke()
+        for (y in listOf(0.28f, 0.5f, 0.72f)) {
+            drawLine(color, Offset(w * 0.12f, h * y), Offset(if (y == 0.72f) w * 0.62f else w * 0.88f, h * y), s.width, StrokeCap.Round)
+        }
     }
 }
 
-// ---- Glyphs (drawn, so no icon library) ----------------------------------------
-
-private fun DrawScope.roundStroke() = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-
 @Composable
-fun BackGlyph(modifier: Modifier = Modifier, color: Color = Snow) {
+fun BackGlyph(modifier: Modifier = Modifier, color: Color = Navy) {
     Canvas(modifier) {
         val w = size.width
         val h = size.height
         val p = Path().apply {
-            moveTo(w * 0.58f, h * 0.18f)
-            lineTo(w * 0.26f, h * 0.5f)
-            lineTo(w * 0.58f, h * 0.82f)
+            moveTo(w * 0.60f, h * 0.18f)
+            lineTo(w * 0.28f, h * 0.5f)
+            lineTo(w * 0.60f, h * 0.82f)
         }
         drawPath(p, color, style = roundStroke())
-    }
-}
-
-/** (?) — a hairline-free ring in Frost with a drawn question mark. */
-@Composable
-fun HelpGlyph(modifier: Modifier = Modifier, color: Color = Snow) {
-    Canvas(modifier) {
-        val s = size.minDimension
-        drawCircle(Frost, radius = s / 2f - 1.dp.toPx(), style = Stroke(1.5.dp.toPx()))
-        val p = Path().apply {
-            moveTo(s * 0.38f, s * 0.40f)
-            cubicTo(s * 0.38f, s * 0.26f, s * 0.62f, s * 0.26f, s * 0.62f, s * 0.40f)
-            cubicTo(s * 0.62f, s * 0.50f, s * 0.50f, s * 0.50f, s * 0.50f, s * 0.60f)
-        }
-        drawPath(p, color, style = Stroke(1.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-        drawCircle(color, radius = 1.3.dp.toPx(), center = Offset(s * 0.5f, s * 0.72f))
-    }
-}
-
-@Composable
-fun PlayGlyph(modifier: Modifier = Modifier, color: Color = Glacier200) {
-    Canvas(modifier) {
-        val s = size.minDimension
-        drawCircle(color, radius = s / 2f - 1.dp.toPx(), style = Stroke(1.5.dp.toPx()))
-        val p = Path().apply {
-            moveTo(s * 0.42f, s * 0.33f)
-            lineTo(s * 0.42f, s * 0.67f)
-            lineTo(s * 0.69f, s * 0.5f)
-            close()
-        }
-        drawPath(p, color)
     }
 }
 
@@ -356,3 +415,18 @@ fun DrawScope.grip(center: Offset, color: Color) {
     val h = 14.dp.toPx()
     drawLine(color, center.copy(y = center.y - h / 2), center.copy(y = center.y + h / 2), 2.dp.toPx(), StrokeCap.Round)
 }
+
+/** Label row helper: text on the left, [trailing] control on the right. */
+@Composable
+fun SettingRow(label: String, sub: String? = null, trailing: @Composable () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            BasicText(label, style = Type.body)
+            if (sub != null) BasicText(sub, style = Type.label.copy(color = Navy62))
+        }
+        trailing()
+    }
+}
+
+/** Percent text for slider values. */
+fun pct(v: Float): String = "${(v * 100).roundToInt()}%"

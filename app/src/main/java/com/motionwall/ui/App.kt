@@ -11,76 +11,89 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.Saver
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
+import com.motionwall.edit.AppSettings
 import com.motionwall.edit.Edit
 import com.motionwall.edit.EditStore
+import com.motionwall.edit.FitMode
+import com.motionwall.edit.SettingsStore
 
 /**
- * Three states, always connected:
+ * Navigation. Always connected, never a one-way door:
  *
- *   Landing ──pick──▶ Editor ──Done──▶ Preview
- *      ▲                │ Back            │ Back ──▶ Landing        (?) on Landing/Preview
- *      │                │                 │                        opens the help sheet
- *      └────────────────┘ (discard)       │ Change video ──pick──▶ Editor
- *                                         │ Edit ──▶ Editor (current video)
+ *   Splash ─▶ Landing ──Choose a video──▶ Editor ──Done──▶ Preview
+ *               ▲  │ ☰ drawer: Home · My wallpaper · How it works · Settings · About
+ *               │  │ Current wallpaper card ─────────────────────▶ Preview
+ *               │  └─▶ How it works / Settings / About (☰, back → Landing)
+ *               │                     Editor ◀──Edit── Preview ──Change video──▶ picker ▶ Editor
+ *               └──────────────── Back ───────────────── Preview
  *
- * Back from an Editor opened from Preview returns to Preview, unchanged.
+ * Launch rule (DESIGN.md v4): the app ALWAYS opens to Landing. Navigation state
+ * is plain `remember`, never saved/restored, so a fresh process can't reopen a
+ * Preview or Editor, and nothing old flashes up. The saved wallpaper is only
+ * reached by a deliberate tap (card / drawer).
  */
 sealed interface Screen {
     data object Landing : Screen
-    data class Editor(val draft: Edit, val returnToPreview: Boolean) : Screen
+    data object HowItWorks : Screen
+    data object Settings : Screen
+    data object About : Screen
     data class Preview(val edit: Edit) : Screen
+    /** [fresh] = just picked (fit-mode default applies); [returnToPreview] = where Back goes. */
+    data class Editor(val draft: Edit, val returnToPreview: Boolean, val fresh: Boolean) : Screen
 }
 
-private val ScreenSaver = Saver<Screen, String>(
-    save = {
-        when (it) {
-            Screen.Landing -> "L"
-            is Screen.Preview -> "P\n" + it.edit.encode()
-            is Screen.Editor -> "E${if (it.returnToPreview) 1 else 0}\n" + it.draft.encode()
-        }
-    },
-    restore = { s ->
-        val body = s.substringAfter('\n', "")
-        when {
-            s.startsWith("P") -> Edit.decode(body)?.let { Screen.Preview(it) } ?: Screen.Landing
-            s.startsWith("E") -> Edit.decode(body)?.let { Screen.Editor(it, s[1] == '1') } ?: Screen.Landing
-            else -> Screen.Landing
-        }
-    },
-)
+private fun Screen.dest(): Dest? = when (this) {
+    Screen.Landing -> Dest.Home
+    is Screen.Preview -> Dest.MyWallpaper
+    Screen.HowItWorks -> Dest.HowItWorks
+    Screen.Settings -> Dest.Settings
+    Screen.About -> Dest.About
+    is Screen.Editor -> null
+}
 
 @Composable
 fun MotionwallApp(onSetWallpaper: (Edit) -> Unit) {
     val context = LocalContext.current
     val store = remember { EditStore(context) }
+    val settingsStore = remember { SettingsStore(context) }
     val motion = rememberMotion()
 
-    // Every frame (placeholder, editor crop, preview) has the device's own shape.
+    // Every frame (hero, editor crop, preview) has the device's own shape.
     val window = LocalWindowInfo.current.containerSize
     val aspect = if (window.width > 0 && window.height > 0)
         window.width.toFloat() / window.height else 9f / 19.5f
 
-    var screen by rememberSaveable(stateSaver = ScreenSaver) {
-        mutableStateOf(store.load()?.let { Screen.Preview(it) } ?: Screen.Landing)
-    }
+    var screen by remember { mutableStateOf<Screen>(Screen.Landing) }
+    var current by remember { mutableStateOf(store.load()) }
+    var settings by remember { mutableStateOf(settingsStore.load()) }
+    var drawerOpen by remember { mutableStateOf(false) }
 
-    var pickFromPreview by rememberSaveable { mutableStateOf(false) }
+    // Splash → morph into the Landing wordmark. Skipped entirely with reduced motion.
+    var splashDone by remember { mutableStateOf(motion.reduced) }
+    var wordmarkBounds by remember { mutableStateOf<Rect?>(null) }
+
+    var pickFromPreview by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             store.hold(uri)
-            screen = Screen.Editor(Edit(uri.toString()), returnToPreview = pickFromPreview)
+            screen = Screen.Editor(
+                Edit(uri.toString(), speed = settings.defaultSpeed),
+                returnToPreview = pickFromPreview,
+                fresh = true,
+            )
         }
         // Cancelled: stay exactly where we were.
     }
@@ -91,24 +104,37 @@ fun MotionwallApp(onSetWallpaper: (Edit) -> Unit) {
 
     fun discardEditor(returnToPreview: Boolean) {
         store.pruneGrants()
-        screen = if (returnToPreview) store.load()?.let { Screen.Preview(it) } ?: Screen.Landing else Screen.Landing
+        val saved = current
+        screen = if (returnToPreview && saved != null) Screen.Preview(saved) else Screen.Landing
     }
 
-    var helpOpen by rememberSaveable { mutableStateOf(false) }
+    fun updateSettings(s: AppSettings) {
+        settings = s
+        settingsStore.save(s)
+    }
+
+    fun go(d: Dest) {
+        drawerOpen = false
+        screen = when (d) {
+            Dest.Home -> Screen.Landing
+            Dest.MyWallpaper -> current?.let { Screen.Preview(it) } ?: Screen.Landing
+            Dest.HowItWorks -> Screen.HowItWorks
+            Dest.Settings -> Screen.Settings
+            Dest.About -> Screen.About
+        }
+    }
 
     BackHandler(enabled = screen != Screen.Landing) {
         when (val s = screen) {
             is Screen.Editor -> discardEditor(s.returnToPreview)
-            is Screen.Preview -> screen = Screen.Landing
-            Screen.Landing -> Unit
+            else -> screen = Screen.Landing
         }
     }
-
-    // Registered after the screen handler, so it wins while the sheet is open.
-    BackHandler(enabled = helpOpen) { helpOpen = false }
+    // Registered after the screen handler, so it wins while the drawer is open.
+    BackHandler(enabled = drawerOpen) { drawerOpen = false }
 
     CompositionLocalProvider(LocalMotion provides motion) {
-        Box(Modifier.fillMaxSize().background(Abyss)) {
+        Box(Modifier.fillMaxSize().background(Field)) {
             AnimatedContent(
                 targetState = screen,
                 contentKey = { it::class },
@@ -117,37 +143,61 @@ fun MotionwallApp(onSetWallpaper: (Edit) -> Unit) {
                         .togetherWith(fadeOut(motion.calm()))
                 },
                 label = "screen",
-                modifier = Modifier.fillMaxSize().systemBarsPadding(),
+                modifier = Modifier.fillMaxSize().statusBarsPadding(),
             ) { s ->
                 when (s) {
                     Screen.Landing -> LandingScreen(
                         screenAspect = aspect,
-                        // The saved wallpaper (if any) plays quietly as the hero sample.
-                        sample = remember { store.load() },
+                        current = current,
+                        settings = settings,
+                        wordmarkAlpha = if (splashDone) 1f else 0f,
+                        onWordmarkPlaced = { wordmarkBounds = it.boundsInRoot() },
+                        onMenu = { drawerOpen = true },
                         onPick = { pick(fromPreview = false) },
-                        onHelp = { helpOpen = true },
+                        onManage = { current?.let { screen = Screen.Preview(it) } },
+                        onHowItWorks = { screen = Screen.HowItWorks },
+                        onSettings = { screen = Screen.Settings },
                     )
-                    is Screen.Editor -> EditorScreen(
-                        initial = s.draft,
-                        screenAspect = aspect,
-                        onBack = { discardEditor(s.returnToPreview) },
-                        onDone = { e ->
-                            store.save(e)
-                            screen = Screen.Preview(e)
-                        },
-                    )
-                    is Screen.Preview -> PreviewScreen(
-                        edit = s.edit,
-                        screenAspect = aspect,
-                        onBack = { screen = Screen.Landing },
-                        onHelp = { helpOpen = true },
-                        onChangeVideo = { pick(fromPreview = true) },
-                        onEdit = { screen = Screen.Editor(s.edit, returnToPreview = true) },
-                        onSetWallpaper = { onSetWallpaper(s.edit) },
-                    )
+                    Screen.HowItWorks -> HowItWorksScreen(onMenu = { drawerOpen = true })
+                    Screen.Settings -> SettingsScreen(settings, ::updateSettings, onMenu = { drawerOpen = true })
+                    Screen.About -> AboutScreen(onMenu = { drawerOpen = true })
+                    is Screen.Editor -> Box(Modifier.navigationBarsPadding()) {
+                        EditorScreen(
+                            initial = s.draft,
+                            screenAspect = aspect,
+                            fitOnOpen = s.fresh && settings.fitMode == FitMode.FitBlur,
+                            look = settings.look(includeWallpaperDim = false),
+                            onBack = { discardEditor(s.returnToPreview) },
+                            onDone = { e ->
+                                store.save(e)
+                                current = e
+                                screen = Screen.Preview(e)
+                            },
+                        )
+                    }
+                    is Screen.Preview -> Box(Modifier.navigationBarsPadding()) {
+                        PreviewScreen(
+                            edit = s.edit,
+                            settings = settings,
+                            screenAspect = aspect,
+                            onBack = { screen = Screen.Landing },
+                            onChangeVideo = { pick(fromPreview = true) },
+                            onEdit = { screen = Screen.Editor(s.edit, returnToPreview = true, fresh = false) },
+                            onSetWallpaper = { onSetWallpaper(s.edit) },
+                        )
+                    }
                 }
             }
-            HelpSheet(visible = helpOpen, onClose = { helpOpen = false })
+
+            Drawer(
+                open = drawerOpen,
+                current = screen.dest(),
+                hasWallpaper = current != null,
+                onClose = { drawerOpen = false },
+                onSelect = ::go,
+            )
+
+            if (!splashDone) Splash(target = wordmarkBounds, onDone = { splashDone = true })
         }
     }
 }

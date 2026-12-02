@@ -4,6 +4,7 @@ import android.graphics.Matrix
 import android.graphics.RectF
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.min
 
 /**
  * The one place that turns an [Edit] into pixels. Pure math, no views or GL.
@@ -11,7 +12,7 @@ import kotlin.math.max
  * the wallpaper, so the wallpaper matches the preview exactly.
  *
  * zoom = 1 means "just covers the frame". Below 1 the video is smaller than the
- * frame and the renderer fills the rest with a blurred copy of the video.
+ * frame and the renderer fills the whole surface behind it with a blurred copy.
  */
 object Framing {
 
@@ -69,8 +70,25 @@ object Framing {
         return abs(cw - 1f) / 2f to abs(ch - 1f) / 2f
     }
 
+    /**
+     * Zoom at which the whole video fits inside the frame ("Fit with blur").
+     * 1 = already exactly covers; < 1 for anything that has to shrink to fit.
+     */
+    fun containZoom(videoW: Int, videoH: Int, rotation: Int, frameAspect: Float): Float {
+        if (videoW == 0 || videoH == 0) return 1f
+        val (rw, rh) = rotated(videoW, videoH, rotation)
+        val cover = max(frameAspect / rw, 1f / rh)
+        val contain = min(frameAspect / rw, 1f / rh)
+        return contain / cover
+    }
+
+    /** Lowest allowed zoom: 0.5×, or lower if that's what it takes to fit the whole video. */
+    fun minZoom(videoW: Int, videoH: Int, rotation: Int, frameAspect: Float): Float =
+        min(Edit.MinZoom, containZoom(videoW, videoH, rotation, frameAspect))
+
     fun clamp(e: Edit, videoW: Int, videoH: Int, frameAspect: Float): Edit {
-        val zoomed = e.copy(zoom = e.zoom.coerceIn(Edit.MinZoom, Edit.MaxZoom))
+        val lo = minZoom(videoW, videoH, e.rotation, frameAspect)
+        val zoomed = e.copy(zoom = e.zoom.coerceIn(lo, Edit.MaxZoom))
         val (mx, my) = maxOffset(zoomed, videoW, videoH, frameAspect)
         return zoomed.copy(offsetX = e.offsetX.coerceIn(-mx, mx), offsetY = e.offsetY.coerceIn(-my, my))
     }
@@ -79,8 +97,11 @@ object Framing {
      * Pinch/drag step. [cx],[cy] = gesture centroid relative to the frame centre,
      * as a fraction of frame size, so zoom pivots under the fingers.
      */
-    fun gesture(e: Edit, panX: Float, panY: Float, zoomBy: Float, cx: Float, cy: Float): Edit {
-        val z = (e.zoom * zoomBy).coerceIn(Edit.MinZoom, Edit.MaxZoom)
+    fun gesture(
+        e: Edit, panX: Float, panY: Float, zoomBy: Float, cx: Float, cy: Float,
+        minZoom: Float = Edit.MinZoom,
+    ): Edit {
+        val z = (e.zoom * zoomBy).coerceIn(minZoom, Edit.MaxZoom)
         val k = z / e.zoom
         return e.copy(
             zoom = z,

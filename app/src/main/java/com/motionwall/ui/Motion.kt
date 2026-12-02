@@ -1,12 +1,9 @@
 package com.motionwall.ui
 
 import android.database.ContentObserver
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
-import android.view.HapticFeedbackConstants
-import android.view.View
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -26,15 +23,16 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 
 /**
- * Restrained motion: springs with no bounce. Nothing moves on its own; only
- * transitions and the video itself. With animations off, everything snaps.
+ * Restrained motion: springs with no bounce. One orchestrated moment (the splash
+ * morph); nothing else moves on its own. With animations off, everything snaps.
+ * No haptics anywhere (DESIGN.md v4).
  */
 class Motion(val reduced: Boolean) {
-    /** Screens, fades, controls. */
+    /** Screens, drawer, fades, controls. */
     fun <T> calm(): FiniteAnimationSpec<T> =
         if (reduced) snap() else spring(Spring.DampingRatioNoBouncy, Spring.StiffnessLow)
 
-    /** Small things that follow a finger: press scale, segmented thumb. */
+    /** Small things that follow a finger: press scale, thumbs, toggles. */
     fun <T> quick(): FiniteAnimationSpec<T> =
         if (reduced) snap() else spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow)
 }
@@ -66,21 +64,4 @@ fun Modifier.pressScale(interaction: MutableInteractionSource, pressed: Float = 
     val isPressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(if (isPressed) pressed else 1f, motion.quick(), label = "press")
     return graphicsLayer { scaleX = scale; scaleY = scale }
-}
-
-object Haptics {
-    fun tick(view: View) {
-        view.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-    }
-
-    fun confirm(view: View) {
-        val c = if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM
-        else HapticFeedbackConstants.LONG_PRESS
-        view.performHapticFeedback(c)
-    }
-
-    /** Detent-like tick for handles / segmented steps. */
-    fun clock(view: View) {
-        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-    }
 }

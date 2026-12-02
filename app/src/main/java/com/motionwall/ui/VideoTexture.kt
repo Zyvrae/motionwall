@@ -20,6 +20,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.motionwall.edit.Edit
 import com.motionwall.edit.EditedPlayer
+import com.motionwall.edit.Look
 
 /** A player for [uri] that plays only while the Activity is started and is released on dispose. */
 @Composable
@@ -55,6 +56,8 @@ fun VideoTexture(
     edit: Edit,
     modifier: Modifier = Modifier,
     forceMuted: Boolean = false,
+    look: Look = Look(),
+    ignoreTrim: Boolean = false,
     frame: ((viewW: Int, viewH: Int) -> RectF)? = null,
 ) {
     val motion = LocalMotion.current
@@ -64,7 +67,7 @@ fun VideoTexture(
     SideEffect {
         player.onFirstFrame = { rendering = true }
         player.frameFor = frame
-        player.configure(if (forceMuted) edit.copy(muted = true) else edit)
+        player.configure(if (forceMuted) edit.copy(muted = true) else edit, look, ignoreTrim)
     }
 
     AndroidView(
