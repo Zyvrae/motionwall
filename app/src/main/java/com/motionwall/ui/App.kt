@@ -26,7 +26,6 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import com.motionwall.edit.AppSettings
 import com.motionwall.edit.Edit
 import com.motionwall.edit.EditStore
-import com.motionwall.edit.FitMode
 import com.motionwall.edit.SettingsStore
 import kotlinx.coroutines.delay
 
@@ -34,8 +33,8 @@ import kotlinx.coroutines.delay
  * Navigation. Always connected, never a one-way door:
  *
  *   Splash (fixed 900 ms, then cross-fade) ─▶ Landing ──Choose a video──▶ Editor ──Done──▶ Preview
- *               ▲  │ ☰ drawer: Home · My wallpaper · How it works · Settings · About
- *               │  │ Current wallpaper card ─────────────────────▶ Preview
+ *               ▲  │ ☰ drawer (from the right): Home · My wallpaper · How it works · Settings · About
+ *               │  │ Current wallpaper card: Manage ──▶ Preview · Change ──▶ picker ▶ Editor
  *               │  └─▶ How it works / Settings / About (☰, back → Landing)
  *               │                     Editor ◀──Edit── Preview ──Change video──▶ picker ▶ Editor
  *               └──────────────── Back ───────────────── Preview
@@ -161,8 +160,6 @@ fun MotionwallApp(onSetWallpaper: (Edit) -> Unit) {
                         onMenu = { drawerOpen = true },
                         onPick = { pick(fromPreview = false) },
                         onManage = { current?.let { screen = Screen.Preview(it) } },
-                        onHowItWorks = { screen = Screen.HowItWorks },
-                        onSettings = { screen = Screen.Settings },
                     )
                     Screen.HowItWorks -> HowItWorksScreen(onMenu = { drawerOpen = true })
                     Screen.Settings -> SettingsScreen(settings, ::updateSettings, onMenu = { drawerOpen = true })
@@ -171,7 +168,8 @@ fun MotionwallApp(onSetWallpaper: (Edit) -> Unit) {
                         EditorScreen(
                             initial = s.draft,
                             screenAspect = aspect,
-                            fitOnOpen = s.fresh && settings.fitMode == FitMode.FitBlur,
+                            openFit = if (s.fresh) settings.fitMode else null,
+                            defaultFit = settings.fitMode,
                             look = settings.look(includeWallpaperDim = false),
                             onBack = { discardEditor(s.returnToPreview) },
                             onDone = { e ->

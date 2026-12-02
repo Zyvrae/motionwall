@@ -1,4 +1,9 @@
-# motionwall — UI/UX Design Brief (v4)
+# motionwall — UI/UX Design Brief (v5)
+
+> **v5 = targeted refinements on v4** (folded in below, marked "v5"): drawer from
+> the right, editor/preview honour the sound toggle, leaner Landing with a real
+> Current-wallpaper card, ~12% smaller UI, less white, one contour-line motif,
+> Stretch-to-fill, snap guides, feathered blur seam. Everything else is v4.
 
 Full redesign. v3 was navy-dominant and generic — **wrong**. New direction matches
 the reference poster: **glacier-blue dominant, white for space, navy only as the
@@ -41,7 +46,7 @@ There is **no separate mark or icon graphic.** The identity is the **"motionwall
 wordmark**: Space Grotesk, lowercase, SemiBold (600), tight tracking (−2%), navy
 `#0C1B48` on glacier (white only when knocked out of a video/dark frame).
 - **Splash:** large, centred, with a small "live video wallpapers" tagline in Navy-62.
-- **Landing header:** wordmark top-left at a confident size (30sp), generous padding,
+- **Landing header:** wordmark top-left at a confident size (25sp, v5), generous padding,
   `☰` on the right, pinned while the page scrolls (gains a soft lift + hairline once
   content slides under it). Designed, not a stock app bar.
 - **Drawer header + About:** the wordmark, no icon.
@@ -94,32 +99,45 @@ Pinned header: motionwall wordmark (top-left) · `☰` (opens drawer). Glacier f
 
    [  Choose a video  ]                          ← navy pill, THE only picker trigger
  ‥‥‥‥‥‥‥‥‥‥‥‥‥‥‥‥‥‥‥‥‥‥‥‥‥‥‥‥‥‥‥‥‥  (scroll)
-   Current wallpaper                             ← white card, thumbnail + "Manage"
+   Current wallpaper                             ← v5: a real preview card (white)
    ┌───────────────────────────────────────┐
-   │ [thumb]  my-clip.mp4        Manage →   │
+   │ ╭─────╮  Your wallpaper                 │   phone-shaped rounded thumbnail,
+   │ │thumb│  my-clip                        │   name (display face),
+   │ │     │  Trimmed · Fit with blur · 0.75× │   one-line status,
+   │ ╰─────╯  [Manage] [Change]              │   two clear actions
    └───────────────────────────────────────┘
-   How it works                                  ← white card → full page
-   Settings                                      ← white card → Settings
 ```
+- **v5:** the "How it works" and "Settings" cards are gone from the Landing body;
+  both stay in the drawer. Landing body = hero + headline + Choose a video +
+  Current wallpaper. **Change** on the card is the one other way to the picker.
 - **Only the "Choose a video" button opens the picker.** The hero frame is
   display-only (shows the current wallpaper muted, or the wordmark in white if none). Fixes
   the "two places to click" problem.
 - Content runs below the fold → genuinely scrollable.
 
 ### Sidebar / drawer
-Slides from the left over a dimmed glacier scrim. Wordmark header (no icon), then:
+**Slides in from the RIGHT (v5)**, the same side as `☰`, over a dimmed glacier scrim. Wordmark header (no icon), then:
 **Home · My wallpaper · How it works · Settings · About.** Navy items on glacier,
 current item marked with a navy bar. Clean, not a stock Material drawer.
 
 ### Preview
-Glacier field, the phone-frame device viewport as hero, video looped + muted,
-cropped as the wallpaper will show. Floating controls auto-hide ~3s:
+Glacier field, the phone-frame device viewport as hero, video looped,
+cropped as the wallpaper will show. **v5: honours the edit's sound toggle** (sound on
+→ you hear it here; the live wallpaper itself is always silent). Floating controls auto-hide ~3s:
 **Change video** · **Edit** (Snow pills, navy text) · **Set as wallpaper** (navy
 pill, white text). Back `‹` → Landing. **No haptics anywhere.**
 
 ### Editor — layout/controls UNCHANGED, re-skinned glacier + smarter blur
-- Re-skin to the v4 palette (navy handles/outline on glacier, white panels).
+- Re-skin to the v4 palette (navy handles/outline on glacier). **v5:** the control
+  panel is glacier-tinted glass, not a big white block.
 - Keep reframe / trim / speed / rotate / mute as they are. Zoom **0.5×–5×**.
+- **v5 sound:** the Sound on / Muted toggle is audible in the editor and preview.
+- **v5 fit presets** on the Frame tab: **Fill · Fit with blur · Stretch**. Stretch
+  fills the frame ignoring aspect ratio (per-video, non-destructive). Pinching a
+  stretched video drops back to free framing.
+- **v5 alignment:** dragging snaps the video's centre to the frame's centre lines,
+  its edges to the frame edges, and the zoom to 1× / whole-video-fits. A light
+  thirds grid and bright snap guides show only while a finger is down.
 - No haptics.
 
 ### How it works — FULL page (not the little sheet), detailed + scrollable
@@ -132,8 +150,8 @@ White cards on glacier, navy headings. Richer than v3:
   video? Why muted? Plain active-voice answers.
 
 ### Settings — ALL FOUR groups
-White rows/cards on glacier, navy labels, Glacier-Deep controls:
-- **Fit & blur:** Fit mode (Fill/crop · Fit with blur) · Blur intensity slider ·
+Glacier-tinted cards on glacier (v5), navy labels, navy controls:
+- **Fit & blur:** Fit mode (Fill · Fit with blur · Stretch) · Blur intensity slider ·
   Background dim slider.
 - **Wallpaper dimming:** an overlay/brightness slider so the video sits darker
   behind home-screen icons (icons stay readable).
@@ -152,6 +170,27 @@ extension of the SAME video — never flat grey:
   fills completely and samples real video pixels.
 - Add a soft inner vignette so the blurred field melts into the frame edge.
 - Blur intensity is user-controllable (ties to Settings → Fit & blur).
+- **v5 smooth seam:** no hard straight cut between sharp video and blur. Every
+  edge of the sharp video that sits inside the frame feathers into the blur over a
+  soft falloff (~7.5% of the frame's short side); where two feathered edges meet,
+  the corner is rounded. Edges on the frame boundary stay crisp. The blurred
+  region is clipped to the frame's rounded corners.
+
+---
+
+## v5 sizing, balance & decoration
+- **Scale ~12% smaller** than v4: hero 34sp, title 19sp, body 15sp, label 13sp;
+  pills 48dp (36dp compact), chips 34dp, segmented 38dp, page gutter 20dp, card
+  radius 20dp. Header wordmark 25sp, splash 46sp.
+- **Less white.** Pure white only for true content surfaces (Current-wallpaper
+  card, device bezel, pills over video). Large panels (editor controls, settings
+  groups, help cards) are **glacier-tinted glass**: Snow at ~38% over the field
+  with a light edge. Navy carries more structure: selected chips, segmented
+  thumbs, slider fills and toggles are navy.
+- **One decorative motif:** soft topographic contour lines (two "peaks", nested
+  gently irregular rings), Snow at ~10% opacity, behind the splash, the Landing
+  header/hero field and the drawer. Never over video or content. Interpreted as
+  elegant organic line-art rather than literal flowers; easy to swap.
 
 ---
 

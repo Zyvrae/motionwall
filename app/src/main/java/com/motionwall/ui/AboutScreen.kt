@@ -24,12 +24,12 @@ fun AboutScreen(onMenu: () -> Unit) {
         try { context.packageManager.getPackageInfo(context.packageName, 0).versionName } catch (_: Exception) { null } ?: "1.0"
     }
     Column(Modifier.fillMaxSize()) {
-        Box(Modifier.padding(horizontal = 12.dp)) { TopBar("About", onMenu = onMenu) }
+        Box(Modifier.padding(horizontal = 8.dp)) { TopBar("About", onMenu = onMenu) }
         Column(
-            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = Gutter),
         ) {
             Spacer(Modifier.height(16.dp))
-            Wordmark(44.sp)
+            Wordmark(38.sp)
             Spacer(Modifier.height(8.dp))
             BasicText("Version $version", style = Type.label.copy(color = Navy62))
             Spacer(Modifier.height(24.dp))

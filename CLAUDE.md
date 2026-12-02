@@ -20,7 +20,7 @@ help page and a settings page.
 - minSdk 24. Release: `isMinifyEnabled=true`, `isShrinkResources=true`, R8 full
   mode. Target release APK ~1MB. See BUILD.md.
 
-## Design = v4 "alpine / glacier" (see DESIGN.md)
+## Design = v4 "alpine / glacier" + v5 refinements (see DESIGN.md)
 - **Glacier-dominant.** Glacier `#62A7EA` is the background field everywhere; Snow
   `#FFFFFF` for floating cards/space; **Navy `#0C1B48` is the accent only** —
   display type, wordmark, primary CTA. Support: Glacier-Light `#9AC8EE`,
@@ -39,13 +39,16 @@ help page and a settings page.
   **fixed ~900ms timer** (coroutine `delay`, never an animation-completion callback,
   so it works with system animations off) it cross-fades to Landing. No morph;
   reduced-motion → instant.
-- **Landing:** scrollable; `☰` drawer (Home / My wallpaper / How it works /
-  Settings / About); hero frame is **display-only**; the **"Choose a video" button
-  is the only picker trigger**; "Current wallpaper" card; links to How-it-works and
-  Settings.
+- **Landing:** scrollable; `☰` top-right opens the drawer **from the right** (Home /
+  My wallpaper / How it works / Settings / About); hero frame is **display-only**;
+  "Choose a video" is the primary picker trigger; "Current wallpaper" preview card
+  (thumbnail, name, status, Manage / Change). No How-it-works/Settings cards (v5).
 - **Preview:** video hero in the device frame; Change video / Edit / Set as
   wallpaper; back → Landing.
-- **Editor:** unchanged layout/controls, re-skinned; zoom 0.5×–5×.
+- **Editor:** zoom 0.5×–5×; Frame tab has Fill / Fit with blur / Stretch presets and
+  snap-to-centre/edge guides; panel is glacier-tinted, not white.
+- **Sound:** editor + preview honour `Edit.muted` (media stream, transient audio
+  focus). The live wallpaper service is always muted.
 - **How it works:** full scrollable page — steps + tips + short FAQ.
 - **Settings:** four groups — Fit & blur (mode + blur-intensity + dim sliders),
   Wallpaper dimming, Playback (speed / loop whole-vs-trimmed / double-tap),
@@ -62,7 +65,7 @@ help page and a settings page.
 
 ## Editing model (non-destructive — never re-encode)
 Store edits as parameters only (scale/zoom 0.5–5×, x/y offset, rotation, trim
-start/end, speed, mute) in SharedPreferences and apply at playback. Fit mode, blur
+start/end, speed, mute, stretch) in SharedPreferences and apply at playback. Fit mode, blur
 intensity, background dim and wallpaper dim are app-wide `AppSettings` (Settings
 page), also SharedPreferences, and reach the renderer as a `Look`. No new video file is written. Keep framing math in one reusable
 place so the wallpaper service matches the preview exactly.
@@ -70,6 +73,8 @@ place so the wallpaper service matches the preview exactly.
 - **Blur fill:** below full-cover, draw a full edge-to-edge gaussian-blurred,
   scaled-to-cover (~110%), ~25%-dimmed copy of the same frame behind the sharp one,
   with a soft vignette. Never flat grey bands. Intensity user-controllable.
+  Inner edges of the sharp video feather into the blur (rounded corners); the blur
+  is clipped to the frame's rounded rect.
 
 ## Quality
 Decode/render at the video's **native resolution**. No downscaling in preview or
@@ -96,6 +101,9 @@ gesture mirrors on-screen back.
 - ✅ **Splash hang fix + wordmark-only identity:** splash→Landing on a fixed 900ms
   timer + cross-fade (works with animations off); mark removed everywhere; "m"
   launcher icon; pinned wordmark header on Landing.
+- ✅ **v5 refinements:** right-side drawer, audible sound toggle, leaner Landing +
+  Current-wallpaper card, ~12% smaller UI, glacier-tinted panels, contour motif,
+  Stretch-to-fill, snap guides, feathered blur seam.
 - Settings that only the wallpaper service can honour are stored now and take
   effect in Phase 2: double-tap to pause, home vs home+lock, pause on low battery.
 - ⬜ **Phase 2:** `VideoWallpaperService` (release-on-hidden) + `wallpaper.xml` +
@@ -115,9 +123,10 @@ APK to test first, then the shrunk release.
 - `MainActivity.kt` — edge-to-edge host.
 - `edit/Edit.kt` — `Edit` params + `EditStore` (SharedPreferences, persisted URI grants).
 - `edit/AppSettings.kt` — `AppSettings` + `SettingsStore`; `Look` (blur, bg dim, wallpaper dim).
-- `edit/Framing.kt` — pure framing math (content matrix, gap test, contain/min zoom, clamp, pinch).
+- `edit/Framing.kt` — pure framing math (content matrix incl. stretch, gap test, contain/min zoom,
+  clamp, pinch, snapping).
 - `edit/GlVideoRenderer.kt` — EGL/GLES2: OES video at native res; edge-to-edge blurred fill
-  (110% cover, 1/8 FBO, separable gaussian, vignette); wallpaper dim.
+  (110% cover, 1/8 FBO, separable gaussian, vignette, rounded clip); feathered seam; wallpaper dim.
 - `edit/EditedPlayer.kt` — MediaPlayer → renderer; trim loop, speed, mute, scrubbing.
 - `ui/App.kt` — navigation (always starts at Landing), picker, back, drawer, splash.
 - `ui/Splash.kt` — wordmark + tagline overlay; timeline (900ms hold, cross-fade) runs in `App.kt`.
@@ -125,11 +134,17 @@ APK to test first, then the shrunk release.
   `ui/EditorScreen.kt`, `ui/Filmstrip.kt`, `ui/HowItWorksScreen.kt`, `ui/SettingsScreen.kt`,
   `ui/AboutScreen.kt`.
 - `ui/Components.kt` — TopBar, Pill, Chip, Segmented, Slider, Toggle, Card, DeviceFrame,
-  Wordmark, MenuButton, glyphs. `ui/Theme.kt` — palette, field gradient, type. `ui/Motion.kt` — springs.
+  Wordmark, MenuButton, glyphs. `ui/Contours.kt` — the decorative contour motif. `ui/Theme.kt` — palette, field gradient, type. `ui/Motion.kt` — springs.
 - `res/font/space_grotesk.ttf` — Latin subset, variable wght 300–700 (OFL, see `licenses/`).
 - `res/drawable/ic_launcher_foreground.xml` — the "m" glyph (Space Grotesk 600 outline). Android 12+
   system splash uses `splash_blank` (plain glacier).
 - `src/test/.../SplashTest.kt` — Robolectric: splash reaches Landing with animator scale 0 and 1.
+- `src/test/.../FramingTest.kt` — snapping, stretch, edit encode/decode back-compat.
+
+## Versioning & workflow
+- SemVer; `CHANGELOG.md` (Keep a Changelog). v0.5.0 = UI + editor + rendering
+  (pre-wallpaper). **v1.0.0 is reserved for "Set as wallpaper" working (Phase 2).**
+- One feature branch → one PR → squash-merge into `main` → tag.
 
 ## Toolchain (differs from BUILD.md where AGP 9 requires it)
 - AGP 9.5.3, Gradle 9.9.3, Kotlin 2.5.0, Compose BOM 2026.12.00, compileSdk 37.2.

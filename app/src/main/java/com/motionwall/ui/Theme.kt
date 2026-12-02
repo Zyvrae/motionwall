@@ -39,6 +39,17 @@ val Hairline = Color(0x1F0C1B48)
 val ShadowTint = GlacierDeep.copy(alpha = 0.55f)
 /** Veil over video outside the crop frame / trim selection. */
 val Veil = Glacier.copy(alpha = 0.80f)
+/**
+ * Glacier-tinted panel: translucent snow over the field. Large panels (editor
+ * controls, settings groups, help cards) use this so pure white is kept for
+ * true content surfaces only (current-wallpaper card, device bezel, pills).
+ */
+val Tint = Snow.copy(alpha = 0.38f)
+/** Edge of a [Tint] panel. */
+val TintEdge = Snow.copy(alpha = 0.55f)
+/** The decorative contour motif: a whisper of light on the field. */
+val Motif = Snow.copy(alpha = 0.10f)
+
 /** Dimmed scrim behind the drawer. */
 val Scrim = GlacierDeep.copy(alpha = 0.55f)
 
@@ -53,9 +64,12 @@ val Field: Brush = Brush.verticalGradient(
     listOf(FieldTop, Glacier, lerp(Glacier, GlacierDeep, 0.38f)),
 )
 
-val FrameRadius = 32.dp
-val CardRadius = 24.dp
-val PillRadius = 28.dp
+// v5: the whole UI sits ~12% smaller than v4, so it breathes.
+val FrameRadius = 28.dp
+val CardRadius = 20.dp
+val PillRadius = 24.dp
+/** Page side padding. */
+val Gutter = 20.dp
 
 // ---- Type: Space Grotesk display, system sans body. ----------------------------
 private fun grotesk(weight: Int) = Font(
@@ -73,20 +87,20 @@ object Type {
     /** The one big line per screen; the splash wordmark. */
     val hero = TextStyle(
         fontFamily = Display, fontWeight = FontWeight.Bold,
-        fontSize = 40.sp, lineHeight = 44.sp, letterSpacing = (-1.2).sp, color = Navy,
+        fontSize = 34.sp, lineHeight = 38.sp, letterSpacing = (-1.0).sp, color = Navy,
     )
     /** Wordmark in bars, section titles, step numerals. */
     val title = TextStyle(
         fontFamily = Display, fontWeight = FontWeight.SemiBold,
-        fontSize = 22.sp, lineHeight = 28.sp, letterSpacing = (-0.4).sp, color = Navy,
+        fontSize = 19.sp, lineHeight = 25.sp, letterSpacing = (-0.3).sp, color = Navy,
     )
     val body = TextStyle(
         fontFamily = Sans, fontWeight = FontWeight.Normal,
-        fontSize = 16.sp, lineHeight = 23.sp, color = Navy,
+        fontSize = 15.sp, lineHeight = 21.sp, color = Navy,
     )
     val label = TextStyle(
         fontFamily = Sans, fontWeight = FontWeight.Medium,
-        fontSize = 14.sp, lineHeight = 20.sp, letterSpacing = 0.1.sp, color = Navy,
+        fontSize = 13.sp, lineHeight = 18.sp, letterSpacing = 0.1.sp, color = Navy,
     )
 }
 

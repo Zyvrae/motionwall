@@ -2,7 +2,7 @@ package com.motionwall.edit
 
 import android.content.Context
 
-enum class FitMode { Fill, FitBlur }
+enum class FitMode { Fill, FitBlur, Stretch }
 
 /**
  * App-wide settings (Settings page). Kept apart from [Edit]: an Edit is "this
@@ -45,7 +45,7 @@ class SettingsStore(context: Context) {
     fun load(): AppSettings {
         val d = AppSettings()
         return AppSettings(
-            fitMode = if (prefs.getString("fit", d.fitMode.name) == FitMode.Fill.name) FitMode.Fill else FitMode.FitBlur,
+            fitMode = FitMode.entries.firstOrNull { it.name == prefs.getString("fit", null) } ?: d.fitMode,
             blur = prefs.getFloat("blur", d.blur),
             backgroundDim = prefs.getFloat("bgDim", d.backgroundDim),
             wallpaperDim = prefs.getFloat("wallDim", d.wallpaperDim),

@@ -59,6 +59,8 @@ fun VideoTexture(
     look: Look = Look(),
     ignoreTrim: Boolean = false,
     frame: ((viewW: Int, viewH: Int) -> RectF)? = null,
+    /** Corner radius (px) of [frame]; the blurred fill is clipped to it. */
+    frameRadius: Float = 0f,
 ) {
     val motion = LocalMotion.current
     var rendering by remember(player) { mutableStateOf(false) }
@@ -67,6 +69,7 @@ fun VideoTexture(
     SideEffect {
         player.onFirstFrame = { rendering = true }
         player.frameFor = frame
+        player.frameRadius = frameRadius
         player.configure(if (forceMuted) edit.copy(muted = true) else edit, look, ignoreTrim)
     }
 

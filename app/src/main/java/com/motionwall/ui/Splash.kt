@@ -52,6 +52,7 @@ fun Splash(phase: SplashPhase) {
             .testTag("splash")
             .graphicsLayer { this.alpha = alpha }
             .background(Field)
+            .contours()
             // Block taps only while fully showing; never once it starts to go.
             .then(
                 if (phase == SplashPhase.Showing)
@@ -61,7 +62,7 @@ fun Splash(phase: SplashPhase) {
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Wordmark(size = 52.sp)
+            Wordmark(size = 46.sp)
             Spacer(Modifier.height(10.dp))
             BasicText("live video wallpapers", style = Type.body.copy(color = Navy62))
         }

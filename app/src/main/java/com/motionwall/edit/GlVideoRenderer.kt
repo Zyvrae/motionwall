@@ -31,9 +31,14 @@ import java.util.concurrent.atomic.AtomicBoolean
  *   painted with a blurred copy of the same live frame: scaled to cover the
  *   output at 110%, drawn into a small offscreen buffer (1/8 size), gaussian-
  *   blurred in separable passes (count/radius from [Look.blur]), dimmed, and
- *   stretched edge-to-edge with a soft vignette. It always samples real video
+ *   stretched across the frame with a soft vignette. It always samples real video
  *   pixels and always covers every pixel, so there are never flat bands.
  *   One decoder, drawn twice: no second player.
+ * - Smart-blur seam: wherever an edge of the sharp video sits INSIDE the frame,
+ *   that edge is feathered into the blur with a soft falloff, and corners where
+ *   two feathered edges meet are rounded, so there is never a hard straight cut.
+ *   Edges on (or past) the frame boundary stay crisp. The blurred fill is clipped
+ *   to the frame's rounded corners ([update]'s frameRadius).
  * - [Look.wallpaperDim] darkens everything (wallpaper dimming setting).
  * - Output can be a TextureView's surface (app) or a wallpaper's SurfaceHolder
  *   surface (Phase 2). The same [Framing] math is used for both.
@@ -48,7 +53,9 @@ class GlVideoRenderer(
     private val onFirstFrame: () -> Unit,
 ) : SurfaceTexture.OnFrameAvailableListener {
 
-    private class State(val edit: Edit, val frame: RectF, val videoW: Int, val videoH: Int, val look: Look)
+    private class State(
+        val edit: Edit, val frame: RectF, val videoW: Int, val videoH: Int, val look: Look, val frameRadius: Float,
+    )
 
     private val thread = HandlerThread("motionwall-gl").apply { start() }
     private val gl = Handler(thread.looper)
@@ -81,9 +88,12 @@ class GlVideoRenderer(
         gl.post { setup() }
     }
 
-    /** New framing/edit or output/video size. Redraws the current frame. */
-    fun update(edit: Edit, frame: RectF, videoW: Int, videoH: Int, look: Look) {
-        state = State(edit, RectF(frame), videoW, videoH, look)
+    /**
+     * New framing/edit or output/video size. Redraws the current frame.
+     * [frameRadius] (px) rounds the blurred fill's corners to match a rounded frame.
+     */
+    fun update(edit: Edit, frame: RectF, videoW: Int, videoH: Int, look: Look, frameRadius: Float = 0f) {
+        state = State(edit, RectF(frame), videoW, videoH, look, frameRadius)
         requestRender()
     }
 
@@ -204,10 +214,20 @@ class GlVideoRenderer(
         val s = state
         if (hasFrame && s != null && s.videoW > 0 && s.videoH > 0) {
             val keep = 1f - s.look.wallpaperDim.coerceIn(0f, 0.9f)
-            if (Framing.leavesGaps(s.frame, s.videoW, s.videoH, s.edit)) drawBlurredFill(s, outW, outH, keep)
+            val m = Framing.contentMatrix(s.frame, s.videoW, s.videoH, s.edit)
+            val gaps = Framing.leavesGaps(s.frame, s.videoW, s.videoH, s.edit)
+            if (gaps) drawBlurredFill(s, outW, outH, keep)
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
             GLES20.glViewport(0, 0, outW, outH)
-            drawVideo(Framing.contentMatrix(s.frame, s.videoW, s.videoH, s.edit), s, outW, outH, dim = keep)
+            if (gaps) {
+                // Premultiplied alpha: the feathered edges blend into the blur.
+                GLES20.glEnable(GLES20.GL_BLEND)
+                GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+                drawVideo(m, s, outW, outH, dim = keep, feather = feather(m, s))
+                GLES20.glDisable(GLES20.GL_BLEND)
+            } else {
+                drawVideo(m, s, outW, outH, dim = keep)
+            }
         }
         EGL14.eglSwapBuffers(display, eglSurface)
 
@@ -217,8 +237,37 @@ class GlVideoRenderer(
         }
     }
 
+    /**
+     * Seam feathering for the sharp video, in its own (unrotated) pixel space:
+     * content size, falloff width, corner radius and which edges (left, top,
+     * right, bottom of the video image) to feather. An edge is feathered only
+     * when it lies inside the frame, i.e. has blur beyond it.
+     */
+    private class Feather(val w: Float, val h: Float, val width: Float, val radius: Float, val edges: FloatArray)
+
+    private fun feather(m: Matrix, s: State): Feather {
+        val vw = s.videoW.toFloat()
+        val vh = s.videoH.toFloat()
+        // Edge endpoints in video px: left, top, right, bottom.
+        val ends = floatArrayOf(0f, 0f, 0f, vh, 0f, 0f, vw, 0f, vw, 0f, vw, vh, 0f, vh, vw, vh)
+        m.mapPoints(ends)
+        val f = s.frame
+        val eps = 1f
+        val edges = FloatArray(4) { i ->
+            val ax = ends[i * 4]; val ay = ends[i * 4 + 1]; val bx = ends[i * 4 + 2]; val by = ends[i * 4 + 3]
+            val inside = if (kotlin.math.abs(ax - bx) < 1f) ax > f.left + eps && ax < f.right - eps   // vertical edge
+            else ay > f.top + eps && ay < f.bottom - eps                                              // horizontal edge
+            if (inside) 1f else 0f
+        }
+        // On-screen size of the image's own width / height (rotation-safe).
+        val sw = kotlin.math.hypot(ends[8] - ends[0], ends[9] - ends[1])  // left.top → right.top
+        val sh = kotlin.math.hypot(ends[2] - ends[0], ends[3] - ends[1])  // left.top → left.bottom
+        val width = minOf(0.075f * minOf(f.width(), f.height()), 0.25f * minOf(sw, sh)).coerceAtLeast(1f)
+        return Feather(sw, sh, width, width * 1.25f, edges)
+    }
+
     /** Video quad through [m] (video px → output px) into a target of (w x h). */
-    private fun drawVideo(m: Matrix, s: State, w: Int, h: Int, dim: Float) {
+    private fun drawVideo(m: Matrix, s: State, w: Int, h: Int, dim: Float, feather: Feather? = null) {
         val vw = s.videoW.toFloat()
         val vh = s.videoH.toFloat()
         // Corners in strip order TL, BL, TR, BR. Image top ↔ texture v = 1.
@@ -232,6 +281,10 @@ class GlVideoRenderer(
         GLES20.glUniform1i(GLES20.glGetUniformLocation(oesProgram, "uTex"), 0)
         GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(oesProgram, "uTexM"), 1, false, stMatrix, 0)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(oesProgram, "uDim"), dim)
+        val fe = feather ?: NO_FEATHER
+        GLES20.glUniform2f(GLES20.glGetUniformLocation(oesProgram, "uSize"), fe.w, fe.h)
+        GLES20.glUniform2f(GLES20.glGetUniformLocation(oesProgram, "uFeather"), fe.width, fe.radius)
+        GLES20.glUniform4fv(GLES20.glGetUniformLocation(oesProgram, "uEdges"), 1, fe.edges, 0)
         drawQuad(oesProgram)
     }
 
@@ -259,12 +312,17 @@ class GlVideoRenderer(
             blurPass(fboTex[1], fbo[0], 0f, radius / bh, full, uv)
         }
 
-        // 3. Stretch edge-to-edge over the whole output, dimmed, with a soft vignette.
+        // 3. Stretch over the output, dimmed, with a soft vignette, clipped to the
+        //    frame's rounded rect (the whole output in preview / wallpaper).
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
         GLES20.glViewport(0, 0, outW, outH)
         loadNdcQuad(full, uv)
         val dim = (1f - s.look.backgroundDim.coerceIn(0f, 0.9f)) * keep
         useBlur(fboTex[0], 0f, 0f, dim, vignette = 0.35f)
+        val f = s.frame
+        // gl_FragCoord is bottom-up; flip the frame into that space.
+        GLES20.glUniform4f(GLES20.glGetUniformLocation(blurProgram, "uClip"), f.left, outH - f.bottom, f.right, outH - f.top)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(blurProgram, "uClipR"), s.frameRadius)
         drawQuad(blurProgram)
     }
 
@@ -285,6 +343,7 @@ class GlVideoRenderer(
         GLES20.glUniform2f(GLES20.glGetUniformLocation(blurProgram, "uStep"), dx, dy)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(blurProgram, "uDim"), dim)
         GLES20.glUniform1f(GLES20.glGetUniformLocation(blurProgram, "uVig"), vignette)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(blurProgram, "uClipR"), -1f) // no clip unless set
     }
 
     /** Pixel-space corners (y down) → NDC, interleaved with uv. */
@@ -377,15 +436,18 @@ class GlVideoRenderer(
 
     private companion object {
         val IDENTITY = FloatArray(16).also { android.opengl.Matrix.setIdentityM(it, 0) }
+        val NO_FEATHER = Feather(1f, 1f, 1f, 0f, FloatArray(4))
 
         const val VS = """
             attribute vec4 aPos;
             attribute vec4 aTex;
             uniform mat4 uTexM;
             varying vec2 vTex;
+            varying vec2 vLocal;
             void main() {
                 gl_Position = aPos;
                 vTex = (uTexM * aTex).xy;
+                vLocal = aTex.xy; // 0..1 across the image, v = 1 at the image top
             }
         """
 
@@ -397,23 +459,42 @@ class GlVideoRenderer(
             precision mediump float;
             #endif
             varying vec2 vTex;
+            varying vec2 vLocal;
             uniform samplerExternalOES uTex;
             uniform float uDim;
+            uniform vec2 uSize;     // image size on screen, px
+            uniform vec2 uFeather;  // falloff width, corner radius (px)
+            uniform vec4 uEdges;    // 1 = feather that edge: left, top, right, bottom
             void main() {
                 vec4 c = texture2D(uTex, vTex);
-                gl_FragColor = vec4(c.rgb * uDim, 1.0);
+                // Distance (px) to the nearest feathered edge on each axis.
+                vec2 p = vec2(vLocal.x, 1.0 - vLocal.y) * uSize;
+                float far = 8192.0; // stays representable in mediump
+                float dx = min(mix(far, p.x, uEdges.x), mix(far, uSize.x - p.x, uEdges.z));
+                float dy = min(mix(far, p.y, uEdges.y), mix(far, uSize.y - p.y, uEdges.w));
+                // Rounded corner where two feathered edges meet.
+                vec2 q = vec2(uFeather.y) - vec2(dx, dy);
+                float d = (q.x > 0.0 && q.y > 0.0) ? uFeather.y - length(q) : min(dx, dy);
+                float a = smoothstep(0.0, uFeather.x, d);
+                gl_FragColor = vec4(c.rgb * uDim * a, a);
             }
         """
 
         // 9-tap gaussian using linear sampling (5 fetches). uStep = 0 → plain copy.
         // uVig > 0 darkens softly toward the edges (only on the final composite).
         const val FS_BLUR = """
+            #ifdef GL_FRAGMENT_PRECISION_HIGH
+            precision highp float;
+            #else
             precision mediump float;
+            #endif
             varying vec2 vTex;
             uniform sampler2D uTex;
             uniform vec2 uStep;
             uniform float uDim;
             uniform float uVig;
+            uniform vec4 uClip;   // frame l, b, r, t in gl_FragCoord px
+            uniform float uClipR; // corner radius; < 0 = no clip
             void main() {
                 vec2 o1 = uStep * 1.3846153846;
                 vec2 o2 = uStep * 3.2307692308;
@@ -424,7 +505,16 @@ class GlVideoRenderer(
                 c += texture2D(uTex, vTex - o2) * 0.0702702703;
                 float d = length((vTex - 0.5) * 2.0);
                 float v = 1.0 - uVig * smoothstep(0.55, 1.45, d);
-                gl_FragColor = vec4(c.rgb * uDim * v, 1.0);
+                float a = 1.0;
+                if (uClipR >= 0.0) {
+                    // Rounded-rect coverage with a 1px anti-aliased edge.
+                    vec2 ctr = (uClip.xy + uClip.zw) * 0.5;
+                    vec2 hs = (uClip.zw - uClip.xy) * 0.5;
+                    vec2 k = abs(gl_FragCoord.xy - ctr) - hs + vec2(uClipR);
+                    float sd = length(max(k, 0.0)) + min(max(k.x, k.y), 0.0) - uClipR;
+                    a = clamp(0.5 - sd, 0.0, 1.0);
+                }
+                gl_FragColor = vec4(c.rgb * uDim * v * a, a);
             }
         """
     }

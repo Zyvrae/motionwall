@@ -3,6 +3,9 @@ package com.motionwall.edit
 import android.content.Context
 import android.graphics.RectF
 import android.graphics.SurfaceTexture
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
@@ -16,6 +19,10 @@ import android.view.TextureView
  * resolution into [GlVideoRenderer], which applies the framing (and the blurred
  * fill when shrunk). Trim loop, speed and mute are applied to the player.
  * Nothing is re-encoded.
+ *
+ * Sound: the in-app editor and preview honour [Edit.muted]. With sound on, the
+ * player is a normal media stream and holds transient audio focus while it
+ * plays. (The live wallpaper itself is always silent; that's the service's job.)
  */
 class EditedPlayer(private val context: Context, val uri: Uri) : TextureView.SurfaceTextureListener {
 
@@ -24,6 +31,8 @@ class EditedPlayer(private val context: Context, val uri: Uri) : TextureView.Sur
     var onFirstFrame: () -> Unit = {}
     /** Crop frame inside a (viewW x viewH) output; null = the whole output. */
     var frameFor: ((viewW: Int, viewH: Int) -> RectF)? = null
+    /** Corner radius (px) of that frame; the blurred fill is clipped to it. */
+    var frameRadius = 0f
 
     var videoW = 0; private set
     var videoH = 0; private set
@@ -42,6 +51,24 @@ class EditedPlayer(private val context: Context, val uri: Uri) : TextureView.Sur
     private var prepared = false
     private var wantPlaying = true
     private var scrubbing = false
+
+    private val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private var hasFocus = false
+    /** Another app took audio focus: stay silent until it hands it back. */
+    private var focusLost = false
+    private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        main.post {
+            focusLost = change != AudioManager.AUDIOFOCUS_GAIN
+            if (change == AudioManager.AUDIOFOCUS_LOSS) hasFocus = false
+            applyVolume()
+        }
+    }
+    private val focusRequest: Any? = if (Build.VERSION.SDK_INT >= 26) {
+        AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            .setAudioAttributes(MEDIA)
+            .setOnAudioFocusChangeListener(focusListener, main)
+            .build()
+    } else null
 
     /** Edit as configured (framing always applies). */
     private var edit: Edit = Edit(uri.toString())
@@ -71,8 +98,7 @@ class EditedPlayer(private val context: Context, val uri: Uri) : TextureView.Sur
         pushFraming()
         val p = mp ?: return
         if (!prepared) return
-        val vol = if (e.muted) 0f else 1f
-        p.setVolume(vol, vol)
+        applyVolume()
         p.isLooping = !trimmed()
         if (e.speed != old.speed) applySpeed()
         if ((trimStart != oldStart || end() != oldEnd) && !scrubbing) {
@@ -86,7 +112,7 @@ class EditedPlayer(private val context: Context, val uri: Uri) : TextureView.Sur
         val r = renderer ?: return
         if (outW == 0 || outH == 0) return
         val frame = frameFor?.invoke(outW, outH) ?: RectF(0f, 0f, outW.toFloat(), outH.toFloat())
-        r.update(edit, frame, videoW, videoH, look)
+        r.update(edit, frame, videoW, videoH, look, frameRadius)
     }
 
     fun resume() {
@@ -97,6 +123,7 @@ class EditedPlayer(private val context: Context, val uri: Uri) : TextureView.Sur
     fun pause() {
         wantPlaying = false
         if (prepared && mp?.isPlaying == true) mp?.pause()
+        applyVolume()
     }
 
     // --- Scrubbing (trim handles) -------------------------------------------
@@ -104,6 +131,7 @@ class EditedPlayer(private val context: Context, val uri: Uri) : TextureView.Sur
     fun beginScrub() {
         scrubbing = true
         if (prepared && mp?.isPlaying == true) mp?.pause()
+        applyVolume()
     }
 
     fun scrubTo(ms: Long) {
@@ -129,6 +157,40 @@ class EditedPlayer(private val context: Context, val uri: Uri) : TextureView.Sur
         val p = mp ?: return
         p.start()
         applySpeed()
+        applyVolume()
+    }
+
+    /**
+     * Volume follows the edit's mute toggle. Sound on → take transient focus
+     * while playing (other audio pauses or ducks); muted, paused or released →
+     * give it back.
+     */
+    private fun applyVolume() {
+        val p = mp
+        val wantSound = p != null && prepared && !edit.muted && wantPlaying && !scrubbing
+        if (wantSound && !hasFocus) {
+            hasFocus = requestFocus()
+            focusLost = !hasFocus
+        } else if (!wantSound && hasFocus) {
+            abandonFocus()
+            hasFocus = false
+            focusLost = false
+        }
+        val vol = if (wantSound && !focusLost) 1f else 0f
+        if (p != null && prepared) p.setVolume(vol, vol)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun requestFocus(): Boolean {
+        val r = if (Build.VERSION.SDK_INT >= 26) audio.requestAudioFocus(focusRequest as AudioFocusRequest)
+        else audio.requestAudioFocus(focusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+        return r == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+    }
+
+    @Suppress("DEPRECATION")
+    private fun abandonFocus() {
+        if (Build.VERSION.SDK_INT >= 26) audio.abandonAudioFocusRequest(focusRequest as AudioFocusRequest)
+        else audio.abandonAudioFocus(focusListener)
     }
 
     private fun applySpeed() {
@@ -168,6 +230,8 @@ class EditedPlayer(private val context: Context, val uri: Uri) : TextureView.Sur
             return
         }
         mp = player.apply {
+            // Explicit media stream, so "Sound on" plays through media volume.
+            setAudioAttributes(MEDIA)
             setSurface(input)
             setVolume(0f, 0f)
             setOnVideoSizeChangedListener { _, w, h ->
@@ -186,8 +250,6 @@ class EditedPlayer(private val context: Context, val uri: Uri) : TextureView.Sur
                 prepared = true
                 durationMs = it.duration.toLong().coerceAtLeast(0L)
                 onDuration(durationMs)
-                val vol = if (edit.muted) 0f else 1f
-                it.setVolume(vol, vol)
                 it.isLooping = !trimmed()
                 if (trimStart > 0L) seek(trimStart)
                 if (wantPlaying && !scrubbing) play()
@@ -202,6 +264,7 @@ class EditedPlayer(private val context: Context, val uri: Uri) : TextureView.Sur
     private fun releasePipeline() {
         main.removeCallbacks(loopTick)
         prepared = false
+        if (hasFocus) { abandonFocus(); hasFocus = false }
         mp?.release(); mp = null
         renderer?.release(); renderer = null
         outSurface?.release(); outSurface = null
@@ -233,4 +296,11 @@ class EditedPlayer(private val context: Context, val uri: Uri) : TextureView.Sur
     }
 
     override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
+
+    private companion object {
+        val MEDIA: AudioAttributes = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+            .build()
+    }
 }

@@ -48,8 +48,9 @@ enum class Dest(val label: String) {
 private val PanelField = Brush.verticalGradient(listOf(GlacierLight, Glacier))
 
 /**
- * Sidebar: slides in from the left over a dimmed glacier scrim. Wordmark
- * header; navy items; the current one carries a navy bar.
+ * Sidebar: slides in from the RIGHT (the same side as the ☰ button that opens
+ * it) over a dimmed glacier scrim. Wordmark header; navy items; the current
+ * one carries a navy bar on its inner edge.
  */
 @Composable
 fun Drawer(
@@ -70,25 +71,27 @@ fun Drawer(
                         onClickLabel = "Close menu", onClick = onClose),
             )
         }
+        val panel = RoundedCornerShape(topStart = CardRadius, bottomStart = CardRadius)
         AnimatedVisibility(
             open,
-            enter = slideInHorizontally(motion.calm()) { -it },
-            exit = slideOutHorizontally(motion.calm()) { -it },
+            enter = slideInHorizontally(motion.calm()) { it },
+            exit = slideOutHorizontally(motion.calm()) { it },
+            modifier = Modifier.align(Alignment.TopEnd),
         ) {
             Column(
                 Modifier
-                    .width(304.dp)
+                    .width(280.dp)
                     .fillMaxHeight()
-                    .shadow(24.dp, RoundedCornerShape(topEnd = CardRadius, bottomEnd = CardRadius),
-                        ambientColor = ShadowTint, spotColor = ShadowTint)
-                    .clip(RoundedCornerShape(topEnd = CardRadius, bottomEnd = CardRadius))
+                    .shadow(20.dp, panel, ambientColor = ShadowTint, spotColor = ShadowTint)
+                    .clip(panel)
                     .background(PanelField)
                     .clickable(remember { MutableInteractionSource() }, indication = null) {} // swallow
+                    .contours()
                     .systemBarsPadding()
-                    .padding(vertical = 24.dp),
+                    .padding(vertical = 20.dp),
             ) {
-                Wordmark(30.sp, Modifier.padding(horizontal = 24.dp))
-                Spacer(Modifier.height(28.dp))
+                Wordmark(25.sp, Modifier.padding(horizontal = 20.dp))
+                Spacer(Modifier.height(24.dp))
                 Dest.entries.forEach { d ->
                     val enabled = d != Dest.MyWallpaper || hasWallpaper
                     DrawerItem(
@@ -109,7 +112,7 @@ private fun DrawerItem(label: String, sub: String?, selected: Boolean, enabled: 
     Row(
         Modifier
             .fillMaxWidth()
-            .height(56.dp)
+            .height(50.dp)
             .then(
                 if (enabled) Modifier.clickable(remember { MutableInteractionSource() }, indication = null,
                     role = Role.Tab, onClick = onClick) else Modifier
@@ -124,7 +127,7 @@ private fun DrawerItem(label: String, sub: String?, selected: Boolean, enabled: 
                 .clip(RoundedCornerShape(topEnd = 2.dp, bottomEnd = 2.dp))
                 .background(if (selected) Navy else Color.Transparent),
         )
-        Spacer(Modifier.width(20.dp))
+        Spacer(Modifier.width(16.dp))
         BasicText(
             label,
             style = Type.body.copy(

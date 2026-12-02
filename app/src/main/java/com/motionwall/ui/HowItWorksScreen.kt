@@ -72,22 +72,22 @@ private val Faq = listOf(
 @Composable
 fun HowItWorksScreen(onMenu: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
-        Box(Modifier.padding(horizontal = 12.dp)) { TopBar("How it works", onMenu = onMenu) }
+        Box(Modifier.padding(horizontal = 8.dp)) { TopBar("How it works", onMenu = onMenu) }
         Column(
             Modifier
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp),
+                .padding(horizontal = Gutter),
         ) {
             Spacer(Modifier.height(12.dp))
             BasicText("Three steps to a living home screen.", style = Type.hero)
-            Spacer(Modifier.height(24.dp))
+            Spacer(Modifier.height(20.dp))
 
             Steps.forEach { step ->
                 Card {
                     Row(verticalAlignment = Alignment.Top) {
                         Column(Modifier.weight(1f)) {
-                            BasicText(step.n, style = Type.hero.copy(color = GlacierDeep))
+                            BasicText(step.n, style = Type.hero.copy(color = Navy))
                             Spacer(Modifier.height(6.dp))
                             BasicText(step.title, style = Type.title)
                             Spacer(Modifier.height(6.dp))
@@ -95,9 +95,9 @@ fun HowItWorksScreen(onMenu: () -> Unit) {
                         }
                         Spacer(Modifier.width(16.dp))
                         Box(
-                            Modifier.size(72.dp).clip(RoundedCornerShape(18.dp)).background(Frost),
+                            Modifier.size(64.dp).clip(RoundedCornerShape(16.dp)).background(Frost),
                             contentAlignment = Alignment.Center,
-                        ) { Canvas(Modifier.size(44.dp)) { step.visual(this) } }
+                        ) { Canvas(Modifier.size(38.dp)) { step.visual(this) } }
                     }
                 }
                 Spacer(Modifier.height(12.dp))

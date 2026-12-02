@@ -94,11 +94,11 @@ fun Wordmark(size: TextUnit, modifier: Modifier = Modifier, color: Color = Navy)
 @Composable
 fun TopBar(title: String, onBack: (() -> Unit)? = null, onMenu: (() -> Unit)? = null) {
     Row(
-        Modifier.fillMaxWidth().height(64.dp),
+        Modifier.fillMaxWidth().height(56.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (onBack != null) {
-            IconButton("Back", onBack) { BackGlyph(Modifier.size(22.dp)) }
+            IconButton("Back", onBack) { BackGlyph(Modifier.size(20.dp)) }
             Spacer(Modifier.width(6.dp))
         } else {
             Spacer(Modifier.width(12.dp))
@@ -110,7 +110,7 @@ fun TopBar(title: String, onBack: (() -> Unit)? = null, onMenu: (() -> Unit)? = 
 
 @Composable
 fun MenuButton(onClick: () -> Unit) {
-    IconButton("Open menu", onClick) { MenuGlyph(Modifier.size(22.dp)) }
+    IconButton("Open menu", onClick) { MenuGlyph(Modifier.size(20.dp)) }
 }
 
 @Composable
@@ -118,7 +118,7 @@ private fun IconButton(description: String, onClick: () -> Unit, glyph: @Composa
     val interaction = remember { MutableInteractionSource() }
     Box(
         Modifier
-            .size(44.dp)
+            .size(40.dp)
             .pressScale(interaction)
             .clip(CircleShape)
             .clickable(interaction, indication = null, role = Role.Button, onClick = onClick)
@@ -134,6 +134,8 @@ enum class PillStyle {
     Primary,
     /** Snow fill, navy text. Secondary, e.g. over video. */
     Snow,
+    /** Frost fill, navy text. Quiet secondary on white cards. */
+    Frost,
 }
 
 @Composable
@@ -142,66 +144,75 @@ fun Pill(
     style: PillStyle,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Small pill for card actions. */
+    compact: Boolean = false,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val (bg, fg) = when (style) {
         PillStyle.Primary -> Navy to Snow
         PillStyle.Snow -> Snow to Navy
+        PillStyle.Frost -> Frost to Navy
     }
     Box(
         modifier
             .pressScale(interaction)
-            .softShadow(if (style == PillStyle.Primary) 12.dp else 6.dp, PillRadius)
-            .height(56.dp)
-            .clip(RoundedCornerShape(PillRadius))
+            .softShadow(
+                when (style) { PillStyle.Primary -> 10.dp; PillStyle.Snow -> 5.dp; PillStyle.Frost -> 0.dp },
+                if (compact) 18.dp else PillRadius,
+            )
+            .height(if (compact) 36.dp else 48.dp)
+            .clip(RoundedCornerShape(if (compact) 18.dp else PillRadius))
             .background(bg)
             .clickable(interaction, indication = null, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 28.dp),
+            .padding(horizontal = if (compact) 16.dp else 22.dp),
         contentAlignment = Alignment.Center,
     ) {
         BasicText(text, style = Type.label.copy(color = fg, textAlign = TextAlign.Center), maxLines = 1)
     }
 }
 
-/** Selectable chip on a white panel. Selected = Glacier-Deep + white; idle = Frost. */
+/** Selectable chip. Selected = navy + white (navy carries the structure); idle = Frost. */
 @Composable
 fun Chip(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val interaction = remember { MutableInteractionSource() }
     Box(
         modifier
             .pressScale(interaction)
-            .height(40.dp)
-            .clip(RoundedCornerShape(20.dp))
-            .background(if (selected) GlacierDeep else Frost)
+            .height(34.dp)
+            .clip(RoundedCornerShape(17.dp))
+            .background(if (selected) Navy else Frost)
             .clickable(interaction, indication = null, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 14.dp),
+            .padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
         BasicText(text, style = Type.label.copy(color = if (selected) Snow else Navy), maxLines = 1)
     }
 }
 
-/** Equal-width segmented control on Frost; the Glacier-Deep thumb slides on a no-bounce spring. */
+/**
+ * Equal-width segmented control on Frost; the navy thumb slides on a no-bounce
+ * spring. [selected] = -1 shows no thumb (e.g. a free framing that matches no preset).
+ */
 @Composable
 fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
     val motion = LocalMotion.current
     BoxWithConstraints(
         modifier
             .fillMaxWidth()
-            .height(44.dp)
-            .clip(RoundedCornerShape(22.dp))
+            .height(38.dp)
+            .clip(RoundedCornerShape(19.dp))
             .background(Frost)
-            .padding(4.dp),
+            .padding(3.dp),
     ) {
         val segW = maxWidth / options.size
-        val x by animateDpAsState(segW * selected, motion.quick(), label = "segThumb")
-        Box(
+        val x by animateDpAsState(segW * selected.coerceAtLeast(0), motion.quick(), label = "segThumb")
+        if (selected >= 0) Box(
             Modifier
                 .offset(x = x)
                 .width(segW)
                 .fillMaxHeight()
-                .clip(RoundedCornerShape(18.dp))
-                .background(GlacierDeep),
+                .clip(RoundedCornerShape(16.dp))
+                .background(Navy),
         )
         Row(Modifier.fillMaxWidth().fillMaxHeight()) {
             options.forEachIndexed { i, label ->
@@ -221,7 +232,7 @@ fun Segmented(options: List<String>, selected: Int, onSelect: (Int) -> Unit, mod
     }
 }
 
-/** Slider: Frost track, Glacier-Deep fill, white thumb. Tap or drag anywhere on it. */
+/** Slider: Frost track, navy fill, white thumb. Tap or drag anywhere on it. */
 @Composable
 fun Slider(
     value: Float,
@@ -234,7 +245,7 @@ fun Slider(
     BoxWithConstraints(
         modifier
             .fillMaxWidth()
-            .height(36.dp)
+            .height(32.dp)
             .semantics {
                 contentDescription = description
                 stateDescription = valueLabel
@@ -250,11 +261,11 @@ fun Slider(
             },
         contentAlignment = Alignment.CenterStart,
     ) {
-        val thumb = 24.dp
-        Canvas(Modifier.fillMaxWidth().height(6.dp)) {
+        val thumb = 20.dp
+        Canvas(Modifier.fillMaxWidth().height(5.dp)) {
             val r = CornerRadius(size.height / 2)
             drawRoundRect(Frost, cornerRadius = r)
-            drawRoundRect(GlacierDeep, size = Size(size.width * v, size.height), cornerRadius = r)
+            drawRoundRect(Navy, size = Size(size.width * v, size.height), cornerRadius = r)
         }
         Box(
             Modifier
@@ -263,22 +274,22 @@ fun Slider(
                 .shadow(4.dp, CircleShape, ambientColor = ShadowTint, spotColor = ShadowTint)
                 .clip(CircleShape)
                 .background(Snow)
-                .border(2.dp, GlacierDeep, CircleShape),
+                .border(2.dp, Navy, CircleShape),
         )
     }
 }
 
-/** On/off switch: Glacier-Deep track when on, Frost when off; white thumb. */
+/** On/off switch: navy track when on, Frost when off; white thumb. */
 @Composable
 fun Toggle(checked: Boolean, onChange: (Boolean) -> Unit, description: String) {
     val motion = LocalMotion.current
-    val x by animateDpAsState(if (checked) 22.dp else 2.dp, motion.quick(), label = "toggle")
+    val x by animateDpAsState(if (checked) 20.dp else 2.dp, motion.quick(), label = "toggle")
     Box(
         Modifier
-            .size(width = 52.dp, height = 32.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(if (checked) GlacierDeep else Frost)
-            .border(1.dp, Hairline, RoundedCornerShape(16.dp))
+            .size(width = 46.dp, height = 28.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (checked) Navy else Frost)
+            .border(1.dp, Hairline, RoundedCornerShape(14.dp))
             .clickable(remember { MutableInteractionSource() }, indication = null, role = Role.Switch) {
                 onChange(!checked)
             }
@@ -288,34 +299,41 @@ fun Toggle(checked: Boolean, onChange: (Boolean) -> Unit, description: String) {
             },
         contentAlignment = Alignment.CenterStart,
     ) {
-        Box(Modifier.offset(x = x).size(28.dp).clip(CircleShape).background(Snow))
+        Box(Modifier.offset(x = x).size(24.dp).clip(CircleShape).background(Snow))
     }
 }
 
 // ---- Cards -------------------------------------------------------------------------
 
-/** White card floating on the glacier field. Optional tap target (the whole card). */
+/**
+ * Panel on the glacier field. Default is the glacier-tinted [Tint] glass with a
+ * light edge (settings groups, help cards); [white] = a true content surface
+ * that floats with a soft shadow. Optional tap target (the whole card).
+ */
 @Composable
 fun Card(
     modifier: Modifier = Modifier,
+    white: Boolean = false,
     onClick: (() -> Unit)? = null,
     clickLabel: String? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val interaction = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(CardRadius)
     Column(
         modifier
             .fillMaxWidth()
             .then(if (onClick != null) Modifier.pressScale(interaction, 0.985f) else Modifier)
-            .softShadow(10.dp, CardRadius)
-            .clip(RoundedCornerShape(CardRadius))
-            .background(Snow)
+            .then(
+                if (white) Modifier.softShadow(10.dp, CardRadius).clip(shape).background(Snow)
+                else Modifier.clip(shape).background(Tint).border(1.dp, TintEdge, shape)
+            )
             .then(
                 if (onClick != null) Modifier.clickable(
                     interaction, indication = null, role = Role.Button, onClickLabel = clickLabel, onClick = onClick,
                 ) else Modifier
             )
-            .padding(20.dp),
+            .padding(16.dp),
         content = content,
     )
 }
@@ -328,7 +346,7 @@ fun HairlineDivider(modifier: Modifier = Modifier) {
 /** Page section heading in the display face. */
 @Composable
 fun SectionTitle(text: String, modifier: Modifier = Modifier) {
-    BasicText(text, style = Type.title, modifier = modifier.padding(top = 28.dp, bottom = 12.dp))
+    BasicText(text, style = Type.title, modifier = modifier.padding(top = 24.dp, bottom = 10.dp))
 }
 
 // ---- The hero: a phone-shaped device frame -----------------------------------------
@@ -344,7 +362,7 @@ fun DeviceFrame(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val outer = RoundedCornerShape(FrameRadius)
-    val inner = RoundedCornerShape(FrameRadius - 5.dp)
+    val inner = RoundedCornerShape(FrameRadius - 4.dp)
     Box(
         modifier
             .aspectRatio(aspect, matchHeightConstraintsFirst = true)
@@ -352,7 +370,7 @@ fun DeviceFrame(
             .clip(outer)
             .background(Snow)
             .border(1.dp, Hairline, outer)
-            .padding(5.dp),
+            .padding(4.dp),
     ) {
         Box(Modifier.fillMaxSize().clip(inner).background(GlacierDeep), content = content)
     }
@@ -397,7 +415,7 @@ fun DrawScope.grip(center: Offset, color: Color) {
 /** Label row helper: text on the left, [trailing] control on the right. */
 @Composable
 fun SettingRow(label: String, sub: String? = null, trailing: @Composable () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             BasicText(label, style = Type.body)
             if (sub != null) BasicText(sub, style = Type.label.copy(color = Navy62))

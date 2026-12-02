@@ -17,6 +17,8 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
+        // Volume keys adjust media volume (what "Sound on" in the editor plays through).
+        volumeControlStream = android.media.AudioManager.STREAM_MUSIC
         setContent {
             MotionwallTheme {
                 MotionwallApp(

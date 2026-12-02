@@ -31,6 +31,12 @@ object Framing {
         m.setTranslate(-videoW / 2f, -videoH / 2f)
         m.postRotate(e.rotation.toFloat())
         val (rw, rh) = rotated(videoW, videoH, e.rotation)
+        if (e.stretch) {
+            // Stretch to fill: each axis scaled to the frame on its own. No zoom/offset.
+            m.postScale(frame.width() / rw, frame.height() / rh)
+            m.postTranslate(frame.centerX(), frame.centerY())
+            return m
+        }
         val s = max(frame.width() / rw, frame.height() / rh) * e.zoom
         m.postScale(s, s)
         m.postTranslate(
@@ -61,13 +67,18 @@ object Framing {
      * Smaller than the frame (shrunk): the video stays inside the frame.
      */
     fun maxOffset(e: Edit, videoW: Int, videoH: Int, frameAspect: Float): Pair<Float, Float> {
-        if (videoW == 0 || videoH == 0) return 0f to 0f
+        if (videoW == 0 || videoH == 0 || e.stretch) return 0f to 0f
+        val (cw, ch) = contentSize(e, videoW, videoH, frameAspect)
+        return abs(cw - 1f) / 2f to abs(ch - 1f) / 2f
+    }
+
+    /** Content size in frame widths / frame heights. */
+    fun contentSize(e: Edit, videoW: Int, videoH: Int, frameAspect: Float): Pair<Float, Float> {
+        if (videoW == 0 || videoH == 0 || e.stretch) return 1f to 1f
         val (rw, rh) = rotated(videoW, videoH, e.rotation)
         // Units where the frame is (aspect x 1).
         val s = max(frameAspect / rw, 1f / rh) * e.zoom
-        val cw = (rw * s) / frameAspect // content width in frame widths
-        val ch = rh * s                 // content height in frame heights
-        return abs(cw - 1f) / 2f to abs(ch - 1f) / 2f
+        return (rw * s) / frameAspect to rh * s
     }
 
     /**
@@ -87,6 +98,7 @@ object Framing {
         min(Edit.MinZoom, containZoom(videoW, videoH, rotation, frameAspect))
 
     fun clamp(e: Edit, videoW: Int, videoH: Int, frameAspect: Float): Edit {
+        if (e.stretch) return e.copy(zoom = 1f, offsetX = 0f, offsetY = 0f)
         val lo = minZoom(videoW, videoH, e.rotation, frameAspect)
         val zoomed = e.copy(zoom = e.zoom.coerceIn(lo, Edit.MaxZoom))
         val (mx, my) = maxOffset(zoomed, videoW, videoH, frameAspect)
@@ -108,5 +120,40 @@ object Framing {
             offsetX = cx - (cx - e.offsetX) * k + panX,
             offsetY = cy - (cy - e.offsetY) * k + panY,
         )
+    }
+
+    /** Which guides a snapped edit lines up with (for drawing them). */
+    data class Snapped(
+        val edit: Edit,
+        val centreX: Boolean = false,
+        val centreY: Boolean = false,
+        /** Content edge sits on a frame edge, per axis. */
+        val edgeX: Boolean = false,
+        val edgeY: Boolean = false,
+    )
+
+    /**
+     * Alignment snapping. Pulls the content centre onto the frame centre lines
+     * and the content edges onto the frame edges when within [tolX]/[tolY]
+     * (fractions of the frame), and the zoom onto "just covers" (1×) and
+     * "whole video fits" when within 3%. Apply it to an unsnapped working
+     * value, so small moves can always pull back out of a snap.
+     */
+    fun snap(e: Edit, videoW: Int, videoH: Int, frameAspect: Float, tolX: Float, tolY: Float): Snapped {
+        if (e.stretch || videoW == 0 || videoH == 0) return Snapped(e)
+        var z = e.zoom
+        val fit = containZoom(videoW, videoH, e.rotation, frameAspect)
+        for (target in listOf(1f, fit)) if (abs(z / target - 1f) < 0.03f) { z = target; break }
+        val zoomed = clamp(e.copy(zoom = z), videoW, videoH, frameAspect)
+        val (cw, ch) = contentSize(zoomed, videoW, videoH, frameAspect)
+        fun axis(v: Float, size: Float, tol: Float): Triple<Float, Boolean, Boolean> {
+            if (abs(v) < tol) return Triple(0f, true, false)
+            val edge = abs(size - 1f) / 2f // offset that puts a content edge on a frame edge
+            if (edge > tol && abs(abs(v) - edge) < tol) return Triple(if (v < 0) -edge else edge, false, true)
+            return Triple(v, false, false)
+        }
+        val (x, cx, ex) = axis(zoomed.offsetX, cw, tolX)
+        val (y, cy, ey) = axis(zoomed.offsetY, ch, tolY)
+        return Snapped(zoomed.copy(offsetX = x, offsetY = y), cx, cy, ex, ey)
     }
 }

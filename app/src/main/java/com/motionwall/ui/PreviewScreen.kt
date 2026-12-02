@@ -55,15 +55,16 @@ fun PreviewScreen(
     }
 
     Column(Modifier.fillMaxSize()) {
-        Box(Modifier.padding(horizontal = 12.dp)) { TopBar("Preview", onBack = onBack) }
+        Box(Modifier.padding(horizontal = 8.dp)) { TopBar("Preview", onBack = onBack) }
         Box(
-            Modifier.weight(1f).fillMaxWidth().padding(horizontal = 36.dp, vertical = 20.dp),
+            Modifier.weight(1f).fillMaxWidth().padding(horizontal = 32.dp, vertical = 16.dp),
             contentAlignment = Alignment.Center,
         ) {
             DeviceFrame(screenAspect) {
-                // Always muted: it's a wallpaper.
+                // Honours the edit's sound toggle so you can hear the clip here.
+                // (The live wallpaper itself is always silent.)
                 VideoTexture(
-                    player, edit, Modifier.fillMaxSize(), forceMuted = true,
+                    player, edit, Modifier.fillMaxSize(),
                     look = settings.look(), ignoreTrim = settings.loopWhole,
                 )
                 Box(

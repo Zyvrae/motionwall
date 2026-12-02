@@ -27,11 +27,13 @@ data class Edit(
     val trimEndMs: Long = 0L,
     val speed: Float = 1f,
     val muted: Boolean = true,
+    /** Stretch to fill: ignore aspect ratio and fill the frame exactly (zoom/offset unused). */
+    val stretch: Boolean = false,
 ) {
     val parsedUri: Uri get() = Uri.parse(uri)
 
     fun encode(): String = listOf(
-        uri, zoom, offsetX, offsetY, rotation, trimStartMs, trimEndMs, speed, muted,
+        uri, zoom, offsetX, offsetY, rotation, trimStartMs, trimEndMs, speed, muted, stretch,
     ).joinToString("\n")
 
     companion object {
@@ -52,6 +54,8 @@ data class Edit(
                 trimEndMs = p[6].toLong(),
                 speed = p[7].toFloat(),
                 muted = p[8].toBooleanStrict(),
+                // Added in v5; older saves have no 10th field.
+                stretch = p.getOrNull(9)?.toBooleanStrict() ?: false,
             )
         } catch (_: Exception) {
             null

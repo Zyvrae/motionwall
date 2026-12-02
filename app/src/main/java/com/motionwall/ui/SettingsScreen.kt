@@ -20,6 +20,15 @@ import com.motionwall.edit.AppSettings
 import com.motionwall.edit.Edit
 import com.motionwall.edit.FitMode
 
+/** Segment labels, in [FitMode] order. Shared with the editor's Frame tab. */
+val FitLabels = listOf("Fill", "Fit with blur", "Stretch")
+
+fun fitDescription(m: FitMode) = when (m) {
+    FitMode.Fill -> "Fills the screen and crops the edges."
+    FitMode.FitBlur -> "Shows the whole video over a blurred copy of itself."
+    FitMode.Stretch -> "Stretches the video to fill the screen, ignoring its shape."
+}
+
 /** Max dim the sliders reach (60%): darker than that and the video disappears. */
 private const val MAX_DIM = 0.6f
 
@@ -27,12 +36,12 @@ private const val MAX_DIM = 0.6f
 @Composable
 fun SettingsScreen(settings: AppSettings, onChange: (AppSettings) -> Unit, onMenu: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
-        Box(Modifier.padding(horizontal = 12.dp)) { TopBar("Settings", onMenu = onMenu) }
+        Box(Modifier.padding(horizontal = 8.dp)) { TopBar("Settings", onMenu = onMenu) }
         Column(
             Modifier
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp),
+                .padding(horizontal = Gutter),
         ) {
             // ---- Fit & blur ---------------------------------------------------
             SectionTitle("Fit and blur", Modifier.padding(top = 0.dp))
@@ -40,16 +49,12 @@ fun SettingsScreen(settings: AppSettings, onChange: (AppSettings) -> Unit, onMen
                 BasicText("Fit for new videos", style = Type.body)
                 Spacer(Modifier.height(10.dp))
                 Segmented(
-                    listOf("Fill and crop", "Fit with blur"),
-                    if (settings.fitMode == FitMode.Fill) 0 else 1,
-                    { onChange(settings.copy(fitMode = if (it == 0) FitMode.Fill else FitMode.FitBlur)) },
+                    FitLabels,
+                    settings.fitMode.ordinal,
+                    { onChange(settings.copy(fitMode = FitMode.entries[it])) },
                 )
                 Spacer(Modifier.height(6.dp))
-                BasicText(
-                    if (settings.fitMode == FitMode.Fill) "Fills the screen and crops the edges."
-                    else "Shows the whole video over a blurred copy of itself.",
-                    style = Type.label.copy(color = Navy62),
-                )
+                BasicText(fitDescription(settings.fitMode), style = Type.label.copy(color = Navy62))
                 HairlineDivider(Modifier.padding(vertical = 16.dp))
                 SliderRow("Blur intensity", settings.blur, pct(settings.blur)) { onChange(settings.copy(blur = it)) }
                 Spacer(Modifier.height(8.dp))
