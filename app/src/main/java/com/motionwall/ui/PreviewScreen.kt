@@ -55,7 +55,7 @@ fun PreviewScreen(
     }
 
     Column(Modifier.fillMaxSize()) {
-        Box(Modifier.padding(horizontal = 12.dp)) { TopBar(Lead.Back, onBack, title = "Preview") }
+        Box(Modifier.padding(horizontal = 12.dp)) { TopBar("Preview", onBack = onBack) }
         Box(
             Modifier.weight(1f).fillMaxWidth().padding(horizontal = 36.dp, vertical = 20.dp),
             contentAlignment = Alignment.Center,

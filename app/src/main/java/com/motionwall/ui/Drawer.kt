@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,6 +34,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 enum class Dest(val label: String) {
     Home("Home"),
@@ -48,7 +48,7 @@ enum class Dest(val label: String) {
 private val PanelField = Brush.verticalGradient(listOf(GlacierLight, Glacier))
 
 /**
- * Sidebar: slides in from the left over a dimmed glacier scrim. Mark + wordmark
+ * Sidebar: slides in from the left over a dimmed glacier scrim. Wordmark
  * header; navy items; the current one carries a navy bar.
  */
 @Composable
@@ -87,11 +87,7 @@ fun Drawer(
                     .systemBarsPadding()
                     .padding(vertical = 24.dp),
             ) {
-                Row(Modifier.padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Mark(Modifier.size(40.dp))
-                    Spacer(Modifier.width(12.dp))
-                    BasicText("motionwall", style = Type.title)
-                }
+                Wordmark(30.sp, Modifier.padding(horizontal = 24.dp))
                 Spacer(Modifier.height(28.dp))
                 Dest.entries.forEach { d ->
                     val enabled = d != Dest.MyWallpaper || hasWallpaper

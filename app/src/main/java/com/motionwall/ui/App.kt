@@ -15,13 +15,12 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
 import com.motionwall.edit.AppSettings
@@ -29,11 +28,12 @@ import com.motionwall.edit.Edit
 import com.motionwall.edit.EditStore
 import com.motionwall.edit.FitMode
 import com.motionwall.edit.SettingsStore
+import kotlinx.coroutines.delay
 
 /**
  * Navigation. Always connected, never a one-way door:
  *
- *   Splash ─▶ Landing ──Choose a video──▶ Editor ──Done──▶ Preview
+ *   Splash (fixed 900 ms, then cross-fade) ─▶ Landing ──Choose a video──▶ Editor ──Done──▶ Preview
  *               ▲  │ ☰ drawer: Home · My wallpaper · How it works · Settings · About
  *               │  │ Current wallpaper card ─────────────────────▶ Preview
  *               │  └─▶ How it works / Settings / About (☰, back → Landing)
@@ -81,9 +81,17 @@ fun MotionwallApp(onSetWallpaper: (Edit) -> Unit) {
     var settings by remember { mutableStateOf(settingsStore.load()) }
     var drawerOpen by remember { mutableStateOf(false) }
 
-    // Splash → morph into the Landing wordmark. Skipped entirely with reduced motion.
-    var splashDone by remember { mutableStateOf(motion.reduced) }
-    var wordmarkBounds by remember { mutableStateOf<Rect?>(null) }
+    // Splash timeline: FIXED TIME on plain coroutine delays (main-thread message
+    // queue), never tied to an animation finishing. It always advances, with
+    // system animations on, off (scale 0) or throttled. Landing composes under
+    // the splash from the first frame, so "going to Landing" = uncovering it.
+    var splash by remember { mutableStateOf(SplashPhase.Showing) }
+    LaunchedEffect(Unit) {
+        delay(SPLASH_HOLD_MS)
+        splash = SplashPhase.Fading          // stops blocking taps; cross-fade starts
+        delay(SPLASH_FADE_MS + 100L)
+        splash = SplashPhase.Gone            // removed, whether or not the fade ran
+    }
 
     var pickFromPreview by remember { mutableStateOf(false) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -150,8 +158,6 @@ fun MotionwallApp(onSetWallpaper: (Edit) -> Unit) {
                         screenAspect = aspect,
                         current = current,
                         settings = settings,
-                        wordmarkAlpha = if (splashDone) 1f else 0f,
-                        onWordmarkPlaced = { wordmarkBounds = it.boundsInRoot() },
                         onMenu = { drawerOpen = true },
                         onPick = { pick(fromPreview = false) },
                         onManage = { current?.let { screen = Screen.Preview(it) } },
@@ -197,7 +203,7 @@ fun MotionwallApp(onSetWallpaper: (Edit) -> Unit) {
                 onSelect = ::go,
             )
 
-            if (!splashDone) Splash(target = wordmarkBounds, onDone = { splashDone = true })
+            if (splash != SplashPhase.Gone) Splash(splash)
         }
     }
 }

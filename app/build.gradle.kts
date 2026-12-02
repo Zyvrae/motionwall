@@ -36,6 +36,11 @@ android {
     // We ship no translations; keep only default strings from any dependency.
     androidResources { localeFilters += listOf("en") }
 
+    // Robolectric UI tests (JVM, no emulator). Test-only: nothing here ships in the APK.
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -53,6 +58,14 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
+
+    // Test-only (JVM unit tests via Robolectric). Never packaged into the APK.
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.18.1")
+    testImplementation("androidx.test:core:1.7.0")
+    testImplementation("androidx.test.ext:junit:1.3.0")
+    testImplementation(platform("androidx.compose:compose-bom:2026.12.00"))
+    testImplementation("androidx.compose.ui:ui-test-junit4")
 
     // NO Coil, NO Glide, NO Lottie, NO Accompanist, NO Retrofit, NO Room.
     // Thumbnails: android.media.MediaMetadataRetriever. Playback: android.media.MediaPlayer.

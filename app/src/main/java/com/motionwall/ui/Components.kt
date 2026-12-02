@@ -45,8 +45,6 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
@@ -55,7 +53,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
@@ -63,40 +65,52 @@ import kotlin.math.roundToInt
 fun Modifier.softShadow(elevation: Dp, radius: Dp): Modifier =
     shadow(elevation, RoundedCornerShape(radius), clip = false, ambientColor = ShadowTint, spotColor = ShadowTint)
 
-// ---- Top bar ---------------------------------------------------------------------
-
-enum class Lead { Menu, Back }
+// ---- Wordmark & bars ----------------------------------------------------------------
 
 /**
- * Left: ☰ (opens the drawer) or ‹ (back). Then either the wordmark or a page
- * title in the display face. [onWordmarkPlaced] lets the splash morph land on it.
+ * The identity: "motionwall" in Space Grotesk, lowercase, SemiBold, tight
+ * tracking (-2%), navy on glacier. There is no separate mark or icon.
  */
 @Composable
-fun TopBar(
-    lead: Lead,
-    onLead: () -> Unit,
-    title: String? = null,
-    wordmarkAlpha: Float = 1f,
-    onWordmarkPlaced: ((LayoutCoordinates) -> Unit)? = null,
-) {
+fun Wordmark(size: TextUnit, modifier: Modifier = Modifier, color: Color = Navy) {
+    BasicText(
+        "motionwall",
+        style = TextStyle(
+            fontFamily = Display,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = size,
+            lineHeight = size * 1.15f,
+            letterSpacing = (-0.02).em,
+            color = color,
+        ),
+        modifier = modifier.semantics { contentDescription = "motionwall" },
+    )
+}
+
+/**
+ * Page bar. Back pages: ‹ on the left, then the title. Top-level pages: the
+ * title on the left and ☰ on the right, matching the Landing header.
+ */
+@Composable
+fun TopBar(title: String, onBack: (() -> Unit)? = null, onMenu: (() -> Unit)? = null) {
     Row(
-        Modifier.fillMaxWidth().height(60.dp),
+        Modifier.fillMaxWidth().height(64.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(if (lead == Lead.Menu) "Open menu" else "Back", onLead) {
-            if (lead == Lead.Menu) MenuGlyph(Modifier.size(22.dp)) else BackGlyph(Modifier.size(22.dp))
-        }
-        Spacer(Modifier.width(6.dp))
-        if (title != null) {
-            BasicText(title, style = Type.title)
+        if (onBack != null) {
+            IconButton("Back", onBack) { BackGlyph(Modifier.size(22.dp)) }
+            Spacer(Modifier.width(6.dp))
         } else {
-            BasicText(
-                "motionwall",
-                style = Type.title.copy(color = Navy.copy(alpha = wordmarkAlpha)),
-                modifier = if (onWordmarkPlaced != null) Modifier.onGloballyPositioned(onWordmarkPlaced) else Modifier,
-            )
+            Spacer(Modifier.width(12.dp))
         }
+        BasicText(title, style = Type.title, modifier = Modifier.weight(1f))
+        if (onMenu != null) MenuButton(onMenu)
     }
+}
+
+@Composable
+fun MenuButton(onClick: () -> Unit) {
+    IconButton("Open menu", onClick) { MenuGlyph(Modifier.size(22.dp)) }
 }
 
 @Composable
@@ -342,42 +356,6 @@ fun DeviceFrame(
     ) {
         Box(Modifier.fillMaxSize().clip(inner).background(GlacierDeep), content = content)
     }
-}
-
-// ---- Logo mark -------------------------------------------------------------------
-
-/**
- * The mark: a rounded "screen" holding a triangle that reads as both a play ▶
- * (it leans forward) and a mountain ▲ (flat base, peak). Navy, or Snow knocked out.
- */
-@Composable
-fun Mark(modifier: Modifier = Modifier, color: Color = Navy) {
-    Canvas(modifier) { drawMark(color) }
-}
-
-fun DrawScope.drawMark(color: Color) {
-    val w = size.width
-    val h = size.height
-    // Screen: portrait rounded rect, centred.
-    val sw = w * 0.62f
-    val sh = h * 0.86f
-    val l = (w - sw) / 2f
-    val t = (h - sh) / 2f
-    val stroke = w * 0.075f
-    drawRoundRect(
-        color, Offset(l + stroke / 2, t + stroke / 2), Size(sw - stroke, sh - stroke),
-        CornerRadius(w * 0.14f), style = Stroke(stroke),
-    )
-    // Peak: flat base, apex pushed right of centre so it also reads as ▶.
-    val baseY = t + sh * 0.70f
-    val p = Path().apply {
-        moveTo(l + sw * 0.22f, baseY)
-        lineTo(l + sw * 0.60f, t + sh * 0.30f)
-        lineTo(l + sw * 0.80f, baseY)
-        close()
-    }
-    drawPath(p, color, style = Stroke(stroke * 0.2f, join = StrokeJoin.Round))
-    drawPath(p, color)
 }
 
 // ---- Glyphs (drawn, so no icon library) ------------------------------------------

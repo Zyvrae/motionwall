@@ -111,7 +111,7 @@ fun EditorScreen(
     val effectiveEnd = if (draft.trimEndMs <= 0L || draft.trimEndMs > duration) duration else draft.trimEndMs
 
     Column(Modifier.fillMaxSize()) {
-        Box(Modifier.padding(horizontal = 12.dp)) { TopBar(Lead.Back, onBack, title = "Edit") }
+        Box(Modifier.padding(horizontal = 12.dp)) { TopBar("Edit", onBack = onBack) }
 
         // ---- Working frame -------------------------------------------------
         Box(

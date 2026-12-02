@@ -1,6 +1,6 @@
 <resources>
-    <!-- System splash on Android 12+: the same glacier field and mark as our own
-         splash, so the hand-off into the wordmark morph is seamless. -->
+    <!-- System splash on Android 12+: a plain glacier field with no icon, so it
+         hands off seamlessly to our own wordmark splash on the same field. -->
     <style name="Theme.Motionwall" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/glacier</item>
         <item name="android:colorBackground">@color/glacier</item>
@@ -8,6 +8,6 @@
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowSplashScreenBackground">@color/glacier</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_blank</item>
     </style>
 </resources>

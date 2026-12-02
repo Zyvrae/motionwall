@@ -27,7 +27,7 @@ private const val MAX_DIM = 0.6f
 @Composable
 fun SettingsScreen(settings: AppSettings, onChange: (AppSettings) -> Unit, onMenu: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
-        Box(Modifier.padding(horizontal = 12.dp)) { TopBar(Lead.Menu, onMenu, title = "Settings") }
+        Box(Modifier.padding(horizontal = 12.dp)) { TopBar("Settings", onMenu = onMenu) }
         Column(
             Modifier
                 .weight(1f)

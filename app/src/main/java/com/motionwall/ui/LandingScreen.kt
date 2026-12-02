@@ -33,10 +33,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.animateFloatAsState
 import com.motionwall.edit.AppSettings
 import com.motionwall.edit.Edit
 import kotlinx.coroutines.Dispatchers
@@ -52,24 +57,21 @@ fun LandingScreen(
     screenAspect: Float,
     current: Edit?,
     settings: AppSettings,
-    wordmarkAlpha: Float,
-    onWordmarkPlaced: (LayoutCoordinates) -> Unit,
     onMenu: () -> Unit,
     onPick: () -> Unit,
     onManage: () -> Unit,
     onHowItWorks: () -> Unit,
     onSettings: () -> Unit,
 ) {
+    val scroll = rememberScrollState()
     Column(Modifier.fillMaxSize()) {
-        Box(Modifier.padding(horizontal = 12.dp)) {
-            TopBar(Lead.Menu, onMenu, wordmarkAlpha = wordmarkAlpha, onWordmarkPlaced = onWordmarkPlaced)
-        }
+        LandingHeader(scrolled = scroll.value > 0, onMenu = onMenu)
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             val heroHeight = maxHeight * 0.6f
             Column(
                 Modifier
                     .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(scroll)
                     .padding(horizontal = 24.dp),
             ) {
                 Box(
@@ -84,7 +86,7 @@ fun LandingScreen(
                                 look = settings.look(), ignoreTrim = settings.loopWhole,
                             )
                         } else {
-                            Mark(Modifier.size(72.dp).align(Alignment.Center), color = Snow)
+                            Wordmark(22.sp, Modifier.align(Alignment.Center), color = Snow)
                         }
                     }
                 }
@@ -117,6 +119,41 @@ fun LandingScreen(
                 Spacer(Modifier.navigationBarsPadding())
             }
         }
+    }
+}
+
+/**
+ * Pinned Landing header: the wordmark, top-left at a confident size, and ☰.
+ * It sits on the top tone of the field; once the page scrolls beneath it, a
+ * hairline and a soft blue shadow fade in so the content passes cleanly under.
+ */
+@Composable
+private fun LandingHeader(scrolled: Boolean, onMenu: () -> Unit) {
+    val motion = LocalMotion.current
+    val lift by animateFloatAsState(if (scrolled) 1f else 0f, motion.calm(), label = "headerLift")
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .zIndex(1f)
+            .shadow((8 * lift).dp, RectangleShape, clip = false, ambientColor = ShadowTint, spotColor = ShadowTint)
+            // Transparent over the field at rest; solid top tone once content runs under it.
+            .background(FieldTop.copy(alpha = lift)),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().height(84.dp).padding(start = 24.dp, end = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Wordmark(30.sp, Modifier.weight(1f))
+            MenuButton(onMenu)
+        }
+        Box(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(1.dp)
+                .graphicsLayer { alpha = lift }
+                .background(Hairline),
+        )
     }
 }
 

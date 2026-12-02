@@ -30,10 +30,14 @@ help page and a settings page.
   decoration beyond the subtle glacier field gradient, no ALL-CAPS eyebrows, no
   "→" on buttons.
 - **No haptics anywhere.** (Removed in v4.)
-- Logo mark: rounded-rect screen + play-triangle/mountain, navy or white.
+- Logo = **wordmark only**: "motionwall", Space Grotesk SemiBold, lowercase, −2%
+  tracking, navy on glacier. No mark/icon graphic anywhere. Launcher icon = lowercase
+  "m" glyph from the same face, navy on a glacier tile.
 
 ## Screens (v4)
-- **Splash/load:** navy wordmark on glacier, morphs up into the Landing header;
+- **Splash/load:** navy wordmark + "live video wallpapers" tagline on glacier; after a
+  **fixed ~900ms timer** (coroutine `delay`, never an animation-completion callback,
+  so it works with system animations off) it cross-fades to Landing. No morph;
   reduced-motion → instant.
 - **Landing:** scrollable; `☰` drawer (Home / My wallpaper / How it works /
   Settings / About); hero frame is **display-only**; the **"Choose a video" button
@@ -85,10 +89,13 @@ gesture mirrors on-screen back.
 
 ## Status
 - ✅ v3 "alpine depth" (navy) build — superseded.
-- ✅ **v4 redesign:** glacier-dominant re-skin, splash morph, scrollable landing +
+- ✅ **v4 redesign:** glacier-dominant re-skin, splash, scrollable landing +
   drawer, single picker action, Current-wallpaper card, full How-it-works page,
-  Settings (4 groups), edge-to-edge blur + vignette, no haptics, logo mark, always
+  Settings (4 groups), edge-to-edge blur + vignette, no haptics, always
   opens to Landing. Release APK ~1.01MB.
+- ✅ **Splash hang fix + wordmark-only identity:** splash→Landing on a fixed 900ms
+  timer + cross-fade (works with animations off); mark removed everywhere; "m"
+  launcher icon; pinned wordmark header on Landing.
 - Settings that only the wallpaper service can honour are stored now and take
   effect in Phase 2: double-tap to pause, home vs home+lock, pause on low battery.
 - ⬜ **Phase 2:** `VideoWallpaperService` (release-on-hidden) + `wallpaper.xml` +
@@ -97,7 +104,9 @@ gesture mirrors on-screen back.
   wallpaper matches the preview; read `AppSettings` for the Phase 2-only options.
 
 ## Testing
-No emulator in the build container (no KVM) — builds are compile-verified only.
+No emulator in the build container (no KVM). UI logic that doesn't need a GPU or
+codec (e.g. the splash timeline) is covered by Robolectric JVM tests:
+`./gradlew testDebugUnitTest` (test-only deps, never in the APK).
 Device testing (gestures, portrait rotation through OpenGL, trim loop, blur fill,
 playback, the wallpaper itself) is done by the user via sideload. Build the debug
 APK to test first, then the shrunk release.
@@ -111,14 +120,16 @@ APK to test first, then the shrunk release.
   (110% cover, 1/8 FBO, separable gaussian, vignette); wallpaper dim.
 - `edit/EditedPlayer.kt` — MediaPlayer → renderer; trim loop, speed, mute, scrubbing.
 - `ui/App.kt` — navigation (always starts at Landing), picker, back, drawer, splash.
-- `ui/Splash.kt` — wordmark morph into the Landing header.
+- `ui/Splash.kt` — wordmark + tagline overlay; timeline (900ms hold, cross-fade) runs in `App.kt`.
 - `ui/LandingScreen.kt` (+ Current wallpaper card), `ui/Drawer.kt`, `ui/PreviewScreen.kt`,
   `ui/EditorScreen.kt`, `ui/Filmstrip.kt`, `ui/HowItWorksScreen.kt`, `ui/SettingsScreen.kt`,
   `ui/AboutScreen.kt`.
 - `ui/Components.kt` — TopBar, Pill, Chip, Segmented, Slider, Toggle, Card, DeviceFrame,
-  Mark, glyphs. `ui/Theme.kt` — palette, field gradient, type. `ui/Motion.kt` — springs.
+  Wordmark, MenuButton, glyphs. `ui/Theme.kt` — palette, field gradient, type. `ui/Motion.kt` — springs.
 - `res/font/space_grotesk.ttf` — Latin subset, variable wght 300–700 (OFL, see `licenses/`).
-- `res/drawable/ic_launcher_foreground.xml` — the mark (also the Android 12+ system splash icon).
+- `res/drawable/ic_launcher_foreground.xml` — the "m" glyph (Space Grotesk 600 outline). Android 12+
+  system splash uses `splash_blank` (plain glacier).
+- `src/test/.../SplashTest.kt` — Robolectric: splash reaches Landing with animator scale 0 and 1.
 
 ## Toolchain (differs from BUILD.md where AGP 9 requires it)
 - AGP 9.5.3, Gradle 9.9.3, Kotlin 2.5.0, Compose BOM 2026.12.00, compileSdk 37.2.

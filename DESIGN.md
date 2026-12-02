@@ -36,11 +36,20 @@ a glacier app with navy ink.
 
 ---
 
-## Logo / mark (NEW — make a simple vector)
-A rounded-rect "screen" with a triangle inside that reads as both a **play ▶ and a
-mountain ▲** — motion + alpine in one ownable mark. Navy on glacier, or white
-knocked out. Pairs with the "motionwall" wordmark in Space Grotesk. Use the mark
-on the splash, the drawer header, and the launcher icon.
+## Logo = wordmark only
+There is **no separate mark or icon graphic.** The identity is the **"motionwall"
+wordmark**: Space Grotesk, lowercase, SemiBold (600), tight tracking (−2%), navy
+`#0C1B48` on glacier (white only when knocked out of a video/dark frame).
+- **Splash:** large, centred, with a small "live video wallpapers" tagline in Navy-62.
+- **Landing header:** wordmark top-left at a confident size (30sp), generous padding,
+  `☰` on the right, pinned while the page scrolls (gains a soft lift + hairline once
+  content slides under it). Designed, not a stock app bar.
+- **Drawer header + About:** the wordmark, no icon.
+- **Launcher icon:** typographic. A lowercase **"m"** cut from the same Space Grotesk
+  SemiBold, navy on a glacier tile (adaptive icon; same glyph as the monochrome
+  themed icon). Derived from the wordmark, not a separate graphic.
+- The Android 12+ system splash shows a plain glacier field (no icon), so it hands
+  straight over to the in-app wordmark splash.
 
 ## Typography
 - **Display:** Space Grotesk (already bundled, 52KB) — wordmark, the one big line
@@ -52,11 +61,12 @@ on the splash, the drawer header, and the launcher icon.
 ---
 
 ## Launch sequence (FIX the video-flash + auto-restore)
-1. **Splash / loading screen:** glacier field (subtle gradient), the mark +
-   big navy "motionwall" wordmark, centred — poster-style. Holds briefly, then the
-   wordmark **shrinks and moves up to become the Landing top-bar wordmark** (shared
-   element morph). Minimal, rich, ~0.8–1s. Reduced-motion → instant, no morph.
-   Doubles as the load screen while the app warms up.
+1. **Splash / loading screen:** glacier field (subtle gradient), big navy
+   "motionwall" wordmark centred with the "live video wallpapers" tagline under it.
+   Holds for a **fixed ~900ms**, then **cross-fades** (dissolves) to Landing. No morph.
+   The hand-off is driven by a fixed-time timer, **never** by an animation finishing,
+   so it always advances, even with system animations off (scale 0) or throttled
+   (HyperOS). Reduced-motion → same timing, the fade becomes an instant cut.
 2. **Always opens to Landing.** NEVER auto-navigate to Preview. NEVER flash the
    previously-picked video. Clear transient preview/editor state on exit so every
    open is clean.
@@ -70,9 +80,9 @@ on the splash, the drawer header, and the launcher icon.
 ## Screens
 
 ### Landing — scrollable, with a sidebar, ONE action
-Top bar: `☰` (opens drawer) · motionwall wordmark. Glacier field, scrollable body:
+Pinned header: motionwall wordmark (top-left) · `☰` (opens drawer). Glacier field, scrollable body:
 ```
- ☰   motionwall
+ motionwall                              ☰
  ┌─────────────────────────────────────────┐
  │              ╭───────────────╮            │   ← phone-frame hero on glacier,
  │              │   video /      │           │     white/navy edge, soft shadow.
@@ -92,12 +102,12 @@ Top bar: `☰` (opens drawer) · motionwall wordmark. Glacier field, scrollable 
    Settings                                      ← white card → Settings
 ```
 - **Only the "Choose a video" button opens the picker.** The hero frame is
-  display-only (shows the current wallpaper muted, or a still mark if none). Fixes
+  display-only (shows the current wallpaper muted, or the wordmark in white if none). Fixes
   the "two places to click" problem.
 - Content runs below the fold → genuinely scrollable.
 
 ### Sidebar / drawer
-Slides from the left over a dimmed glacier scrim. Mark + wordmark header, then:
+Slides from the left over a dimmed glacier scrim. Wordmark header (no icon), then:
 **Home · My wallpaper · How it works · Settings · About.** Navy items on glacier,
 current item marked with a navy bar. Clean, not a stock Material drawer.
 
@@ -146,10 +156,10 @@ extension of the SAME video — never flat grey:
 ---
 
 ## Motion (restrained, studio-level)
-- One orchestrated moment: the splash wordmark morphing into the header. Nothing
-  else loops or shimmers.
+- One quiet moment: the splash wordmark dissolving into Landing on a fixed timer.
+  Nothing else loops or shimmers.
 - spring(), low/zero bounce, for screen changes, drawer, and video crossfade.
-- **No haptics.** Honour reduced-motion (instant, no morph, no fades).
+- **No haptics.** Honour reduced-motion (instant, no fades).
 
 ## Hard rules
 - Glacier-dominant palette only. Navy is the accent, not the ground.

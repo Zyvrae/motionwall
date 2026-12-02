@@ -42,12 +42,15 @@ val Veil = Glacier.copy(alpha = 0.80f)
 /** Dimmed scrim behind the drawer. */
 val Scrim = GlacierDeep.copy(alpha = 0.55f)
 
+/** Top tone of the field (pinned headers sit on it). */
+val FieldTop = lerp(Glacier, GlacierLight, 0.42f)
+
 /**
  * The glacier field: a very subtle vertical gradient so it's never flat —
  * nudged toward Glacier-Light at the top and Glacier-Deep at the bottom.
  */
 val Field: Brush = Brush.verticalGradient(
-    listOf(lerp(Glacier, GlacierLight, 0.42f), Glacier, lerp(Glacier, GlacierDeep, 0.38f)),
+    listOf(FieldTop, Glacier, lerp(Glacier, GlacierDeep, 0.38f)),
 )
 
 val FrameRadius = 32.dp

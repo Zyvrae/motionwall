@@ -72,7 +72,7 @@ private val Faq = listOf(
 @Composable
 fun HowItWorksScreen(onMenu: () -> Unit) {
     Column(Modifier.fillMaxSize()) {
-        Box(Modifier.padding(horizontal = 12.dp)) { TopBar(Lead.Menu, onMenu, title = "How it works") }
+        Box(Modifier.padding(horizontal = 12.dp)) { TopBar("How it works", onMenu = onMenu) }
         Column(
             Modifier
                 .weight(1f)
@@ -169,17 +169,16 @@ private fun DrawScope.drawPhone() {
     val pw = w * 0.56f
     val l = (w - pw) / 2f
     drawRoundRect(Navy, Offset(l, 0f), Size(pw, h), CornerRadius(8.dp.toPx()), style = line())
-    val inset = 6.dp.toPx()
-    val sub = size.copy(width = pw - 2 * inset, height = pw - 2 * inset)
-    translateMark(Offset(l + inset, (h - sub.height) / 2f), sub)
-}
-
-private fun DrawScope.translateMark(at: Offset, s: Size) {
+    // A gentle wave across the screen: the video moving on the home screen.
     val p = androidx.compose.ui.graphics.Path().apply {
-        moveTo(at.x + s.width * 0.12f, at.y + s.height * 0.80f)
-        lineTo(at.x + s.width * 0.60f, at.y + s.height * 0.18f)
-        lineTo(at.x + s.width * 0.88f, at.y + s.height * 0.80f)
-        close()
+        val y = h * 0.55f
+        val x0 = l + pw * 0.18f
+        val x1 = l + pw * 0.82f
+        val seg = (x1 - x0) / 2f
+        moveTo(x0, y)
+        quadraticTo(x0 + seg / 2f, y - h * 0.14f, x0 + seg, y)
+        quadraticTo(x0 + seg * 1.5f, y + h * 0.14f, x1, y)
     }
-    drawPath(p, Navy)
+    drawPath(p, Navy, style = line())
+    drawCircle(Navy, radius = 2.dp.toPx(), center = Offset(l + pw / 2f, h * 0.88f))
 }
