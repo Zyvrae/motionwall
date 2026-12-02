@@ -1,0 +1,8 @@
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Glacier tile with the navy wordmark "m" (pre-Android 8 launchers). -->
+    <item><shape android:shape="rectangle">
+        <solid android:color="@color/glacier"/>
+        <corners android:radius="12dp"/>
+    </shape></item>
+    <item android:drawable="@drawable/ic_launcher_foreground"/>
+</layer-list>

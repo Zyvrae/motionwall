@@ -1,0 +1,8 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Launcher mark: lowercase "m" from the motionwall wordmark
+         (Space Grotesk SemiBold 600 outline, extracted from res/font). Navy on a glacier tile. -->
+    <path android:fillColor="#0C1B48"
+        android:pathData="M31 71.2V39.34H38.25V42.93H39.34Q40.2 41.3 42.17 40.05Q44.14 38.8 47.43 38.8Q50.92 38.8 53.03 40.19Q55.15 41.59 56.23 43.77H57.33Q58.42 41.64 60.48 40.22Q62.53 38.8 66.3 38.8Q69.31 38.8 71.72 40.07Q74.13 41.33 75.57 43.85Q77 46.36 77 50.1V71.2H69.62V50.65Q69.62 47.88 68.15 46.44Q66.68 44.99 64.01 44.99Q61.07 44.99 59.38 46.88Q57.69 48.76 57.69 52.29V71.2H50.31V50.65Q50.31 47.88 48.84 46.44Q47.37 44.99 44.7 44.99Q41.76 44.99 40.07 46.88Q38.38 48.76 38.38 52.29V71.2Z"/>
+</vector>
