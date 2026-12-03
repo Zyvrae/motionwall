@@ -147,6 +147,12 @@ class GlVideoRenderer(
     private var fboH = 0
     /** What fboTex[0] currently holds when it's the still's finished blur (null = nothing reusable). */
     private var blurKey: BlurKey? = null
+    /** What fboTex[0] holds when it's a LIVE frame's blur, and when it was made (reused for < [LIVE_BLUR_MIN_NS]). */
+    private var liveBlurCover: Edit? = null
+    private var liveBlurAmount = -1f
+    private var liveBlurW = 0
+    private var liveBlurH = 0
+    private var liveBlurAtNs = 0L
     private var geo: Geometry? = null
     private val size = IntArray(2)
     private val quad: FloatBuffer =
@@ -727,7 +733,13 @@ class GlVideoRenderer(
         // A still doesn't change between draws: reuse its finished blur (same
         // passes, same quality) and only redo the cheap composite below.
         val key = if (srcTarget == GLES20.GL_TEXTURE_2D) BlurKey(stillGen, g.coverEdit, amount, bw, bh) else null
-        if (key == null || key != blurKey) {
+        // Live video: the blurred background is refreshed at most ~30 times a second
+        // (every 2nd frame of a 60 fps clip). It's a soft, dimmed backdrop: a frame
+        // older by 1/60 s is invisible there, while the sharp video updates every frame.
+        val now = System.nanoTime()
+        val reuseLive = key == null && liveBlurCover == g.coverEdit && liveBlurAmount == amount &&
+            liveBlurW == bw && liveBlurH == bh && now - liveBlurAtNs < LIVE_BLUR_MIN_NS
+        if (!reuseLive && (key == null || key != blurKey)) {
             // 1. The frame scaled to cover the WHOLE output at 110%, centred, same rotation.
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbo[0])
             GLES20.glViewport(0, 0, bw, bh)
@@ -741,6 +753,11 @@ class GlVideoRenderer(
                 blurPass(fboTex[1], fbo[0], 0f, radius / bh)
             }
             blurKey = key // null after a live frame: the buffer holds video, nothing to reuse
+            if (key == null) {
+                liveBlurCover = g.coverEdit; liveBlurAmount = amount; liveBlurW = bw; liveBlurH = bh; liveBlurAtNs = now
+            } else {
+                liveBlurCover = null
+            }
         }
 
         // 3. Stretch over the output, dimmed, with a soft vignette, clipped to the
@@ -824,6 +841,7 @@ class GlVideoRenderer(
 
     private fun deleteFbos() {
         blurKey = null
+        liveBlurCover = null
         if (fbo[0] == 0) return
         GLES20.glDeleteFramebuffers(2, fbo, 0)
         GLES20.glDeleteTextures(2, fboTex, 0)
@@ -892,6 +910,8 @@ class GlVideoRenderer(
     }
 
     private companion object {
+        /** Live blur refresh interval: >= this apart, i.e. <= ~33 per second. */
+        const val LIVE_BLUR_MIN_NS = 30_000_000L
         const val TAG = "motionwall"
         const val SURFACE_ATTEMPTS = 10
         const val SURFACE_RETRY_MS = 50L

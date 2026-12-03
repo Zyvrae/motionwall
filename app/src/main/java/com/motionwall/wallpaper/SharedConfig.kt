@@ -33,6 +33,7 @@ object SharedConfig {
         appendLine("doubleTap=${s.doubleTapToPause}")
         appendLine("lock=${s.lockScreen}")
         appendLine("lowBattery=${s.pauseOnLowBattery}")
+        appendLine("hot=${s.pauseWhenHot}")
         // A URI can't hold a raw tab or newline, so the edit's lines fit on one.
         if (edit != null) appendLine("edit=" + edit.encode().replace('\n', '\t'))
     }
@@ -58,6 +59,7 @@ object SharedConfig {
             doubleTapToPause = b("doubleTap", d.doubleTapToPause),
             lockScreen = b("lock", d.lockScreen),
             pauseOnLowBattery = b("lowBattery", d.pauseOnLowBattery),
+            pauseWhenHot = b("hot", d.pauseWhenHot),
         )
         return Snapshot(Edit.decode(kv["edit"]?.replace('\t', '\n')), settings)
     }
@@ -136,20 +138,86 @@ object WallpaperStatus {
         val active: Boolean = false,
         /** The wallpaper process that wrote this; a dead pid means the claim is stale. */
         val pid: Int = 0,
+        /** The wallpaper process's own PSS (Debug.getMemoryInfo), kB; null = not measured yet. */
+        val pssKb: Long? = null,
+        /** Highest [pssKb] measured while playing. */
+        val peakPssKb: Long? = null,
+        /** When this was written (wall clock, ms): written on show/hide and every ~10 s while playing. */
+        val beatMs: Long = 0L,
+        /** The video decoder in use now (null = none). */
+        val decoder: String? = null,
+        val hardware: Boolean? = null,
+        /** The last finished wallpaper session. */
+        val last: Session? = null,
     )
 
-    fun encode(s: Status) = "${s.state.name} ${s.reason?.name ?: "-"} ${s.userPaused} ${s.active} ${s.pid}"
+    /** One showing of the wallpaper, from first frame to release. */
+    data class Session(
+        val width: Int,
+        val height: Int,
+        val fps: Float,
+        val decoder: String,
+        val hardware: Boolean,
+        /** motionwall's own average CPU over the session, % of all cores (the hardware decoder isn't in it). */
+        val cpuPercent: Float,
+        val seconds: Long,
+    )
+
+    /**
+     * First line: the original positional fields (older readers still work).
+     * Then key=value lines; missing keys → defaults.
+     */
+    fun encode(s: Status) = buildString {
+        append("${s.state.name} ${s.reason?.name ?: "-"} ${s.userPaused} ${s.active} ${s.pid}")
+        s.pssKb?.let { append("\npss=$it") }
+        s.peakPssKb?.let { append("\npeak=$it") }
+        if (s.beatMs > 0) append("\nbeat=${s.beatMs}")
+        s.decoder?.let { append("\ndec=$it") }
+        s.hardware?.let { append("\nhw=$it") }
+        s.last?.let { l ->
+            append("\nsess=${l.width} ${l.height} ${l.fps} ${l.decoder} ${l.hardware} ${l.cpuPercent} ${l.seconds}")
+        }
+    }
 
     fun decode(text: String?): Status? {
-        val p = text?.trim()?.split(' ') ?: return null
+        val lines = text?.trim()?.lines() ?: return null
+        val p = lines.first().trim().split(' ')
         val state = State.entries.firstOrNull { it.name == p.getOrNull(0) } ?: return null
         val reason = StillReason.entries.firstOrNull { it.name == p.getOrNull(1) }
+        val kv = lines.drop(1).mapNotNull { l ->
+            val i = l.indexOf('=')
+            if (i <= 0) null else l.substring(0, i) to l.substring(i + 1)
+        }.toMap()
+        val sess = kv["sess"]?.split(' ')?.takeIf { it.size == 7 }?.let { q ->
+            val w = q[0].toIntOrNull(); val h = q[1].toIntOrNull(); val fps = q[2].toFloatOrNull()
+            val cpu = q[5].toFloatOrNull(); val sec = q[6].toLongOrNull()
+            if (w == null || h == null || fps == null || cpu == null || sec == null) null
+            else Session(w, h, fps, q[3], q[4] == "true", cpu, sec)
+        }
         return Status(
             state, reason, p.getOrNull(2) == "true",
             active = p.getOrNull(3) == "true",
             pid = p.getOrNull(4)?.toIntOrNull() ?: 0,
+            pssKb = kv["pss"]?.toLongOrNull(),
+            peakPssKb = kv["peak"]?.toLongOrNull(),
+            beatMs = kv["beat"]?.toLongOrNull() ?: 0L,
+            decoder = kv["dec"]?.takeIf { it.isNotBlank() },
+            hardware = kv["hw"]?.toBooleanStrictOrNull(),
+            last = sess,
         )
     }
+
+    /** Heartbeats are written every ~10 s while playing; older than this = not a sign of life. */
+    const val BEAT_FRESH_MS = 25_000L
+
+    /**
+     * Is the wallpaper process running? Its pid still names our ":wallpaper"
+     * process, or it wrote a heartbeat recently. Pure; no getRunningAppProcesses
+     * (ColorOS hides other processes, even our own, from it).
+     */
+    fun running(status: Status?, nowMs: Long, processAlive: (pid: Int) -> Boolean): Boolean =
+        status != null && status.pid > 0 &&
+            (processAlive(status.pid) || (status.beatMs > 0 && nowMs - status.beatMs in 0..BEAT_FRESH_MS))
 
     /**
      * Is motionwall the wallpaper? The system says so, OR a non-preview engine

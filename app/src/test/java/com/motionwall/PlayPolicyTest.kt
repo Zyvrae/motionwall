@@ -23,6 +23,23 @@ class PlayPolicyTest {
 
     @Test fun noVideoShowsStill() = assertEquals(Show.Still, PlayPolicy.decide(ok.copy(hasVideo = false)))
 
+    @Test fun hotPausesOnlyWhenEnabled() {
+        assertEquals(StillReason.Hot, PlayPolicy.reason(ok.copy(pauseWhenHot = true, hot = true)))
+        assertEquals(Show.Live, PlayPolicy.decide(ok.copy(pauseWhenHot = false, hot = true)))
+        assertEquals("Paused · cooling down", PlayPolicy.cardStatus(ok.copy(pauseWhenHot = true, hot = true), homeOnly))
+    }
+
+    @Test fun thermalHysteresis() {
+        // NONE 0, LIGHT 1, MODERATE 2, SEVERE 3, CRITICAL 4, EMERGENCY 5, SHUTDOWN 6
+        assertFalse(PlayPolicy.hot(false, 0))
+        assertFalse(PlayPolicy.hot(false, 2))
+        assertTrue(PlayPolicy.hot(false, 3))
+        assertTrue(PlayPolicy.hot(false, 6))
+        assertFalse(PlayPolicy.hot(true, 2)) // cooled to MODERATE: play again
+        assertFalse(PlayPolicy.hot(true, 0))
+        assertTrue(PlayPolicy.hot(true, 4))
+    }
+
     @Test fun lowBatteryOrSaverIsStillOnlyWhenEnabled() {
         assertEquals(Show.Still, PlayPolicy.decide(ok.copy(batteryLow = true)))
         assertEquals(Show.Still, PlayPolicy.decide(ok.copy(powerSave = true)))

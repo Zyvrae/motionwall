@@ -51,12 +51,15 @@ object WallpaperApply {
         val scale = battery?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
         val plugged = (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
         val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+        val status = WallpaperStatus.read(context)
         val c = Conditions(
             hasVideo = hasVideo,
             pauseOnLowBattery = settings.pauseOnLowBattery,
             batteryLow = PlayPolicy.isBatteryLow(level, scale, plugged),
             powerSave = power.isPowerSaveMode,
-            userPaused = settings.doubleTapToPause && WallpaperStatus.read(context)?.userPaused == true,
+            userPaused = settings.doubleTapToPause && status?.userPaused == true,
+            pauseWhenHot = settings.pauseWhenHot,
+            hot = status?.state == WallpaperStatus.State.Still && status.reason == StillReason.Hot,
         )
         val p = Placement(
             active = active,

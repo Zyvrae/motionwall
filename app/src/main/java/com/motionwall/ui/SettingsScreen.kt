@@ -142,6 +142,13 @@ fun SettingsScreen(
                 SettingRow("Pause on low battery", "Shows a still frame when battery saver is on or the battery is at 15% or less.") {
                     Toggle(settings.pauseOnLowBattery, { onChange(settings.copy(pauseOnLowBattery = it)) }, "Pause on low battery")
                 }
+                HairlineDivider(Modifier.padding(top = 16.dp, bottom = 6.dp))
+                SettingRow(
+                    "Pause when the phone gets hot",
+                    "Shows a still frame if your phone reports it's running very hot, and plays again once it has cooled down.",
+                ) {
+                    Toggle(settings.pauseWhenHot, { onChange(settings.copy(pauseWhenHot = it)) }, "Pause when the phone gets hot")
+                }
             }
 
             // ---- Performance --------------------------------------------------

@@ -20,7 +20,8 @@ class SharedStateTest {
         val e = Edit("content://media/external/video/42", zoom = 0.8f, offsetX = 0.1f, rotation = 90,
             trimStartMs = 1200, trimEndMs = 9400, speed = 0.75f, muted = false, stretch = true)
         val s = AppSettings(fitMode = FitMode.Stretch, blur = 0.3f, backgroundDim = 0.1f, wallpaperDim = 0.2f,
-            defaultSpeed = 1.5f, loopWhole = true, doubleTapToPause = true, lockScreen = true, pauseOnLowBattery = false)
+            defaultSpeed = 1.5f, loopWhole = true, doubleTapToPause = true, lockScreen = true, pauseOnLowBattery = false,
+            pauseWhenHot = false)
         assertEquals(SharedConfig.Snapshot(e, s), SharedConfig.decode(SharedConfig.encode(e, s)))
         assertEquals(SharedConfig.Snapshot(null, s), SharedConfig.decode(SharedConfig.encode(null, s)))
     }
@@ -70,6 +71,58 @@ class SharedStateTest {
         // Old-format file (no pid), or no file at all.
         assertFalse(WallpaperStatus.isActive(false, WallpaperStatus.decode("Live - false")) { true })
         assertFalse(WallpaperStatus.isActive(false, null) { true })
+    }
+
+    @Test fun statusCarriesMemoryDecoderAndSession() {
+        val st = WallpaperStatus.Status(
+            WallpaperStatus.State.Live, null, false, active = true, pid = 9001,
+            pssKb = 81_234, peakPssKb = 95_000, beatMs = 1_700_000_000_000, decoder = "c2.mtk.avc.decoder",
+            hardware = true,
+            last = WallpaperStatus.Session(3840, 2160, 59.94f, "c2.mtk.hevc.decoder", true, 3.5f, 130),
+        )
+        assertEquals(st, WallpaperStatus.decode(WallpaperStatus.encode(st)))
+        // Malformed extras are ignored; the positional line still decodes.
+        val bad = WallpaperStatus.decode("Live - false true 5\npss=x\nsess=1 2\nhw=perhaps")
+        assertEquals(WallpaperStatus.Status(WallpaperStatus.State.Live, null, false, active = true, pid = 5), bad)
+    }
+
+    @Test fun wallpaperRunningFromPidOrHeartbeat() {
+        val now = 1_000_000L
+        val s = WallpaperStatus.Status(WallpaperStatus.State.Released, null, false, active = true, pid = 42)
+        assertTrue(WallpaperStatus.running(s, now) { it == 42 })                       // /proc/<pid> is ours
+        assertTrue(WallpaperStatus.running(s.copy(beatMs = now - 9_000), now) { false }) // /proc hidden, fresh beat
+        assertFalse(WallpaperStatus.running(s.copy(beatMs = now - 60_000), now) { false }) // stale beat
+        assertFalse(WallpaperStatus.running(s, now) { false })
+        assertFalse(WallpaperStatus.running(s.copy(pid = 0), now) { true })
+        assertFalse(WallpaperStatus.running(null, now) { true })
+    }
+
+    @Test fun cpuTicksAndPercent() {
+        // The process name can contain spaces and parentheses.
+        val stat = "1234 (motionwall:wall (x) y) S 1 2 3 4 5 6 7 8 9 10 250 50 0 0 20 0 30 0"
+        assertEquals(300L, Diagnostics.parseCpuTicks(stat))
+        assertNull(Diagnostics.parseCpuTicks("garbage"))
+        // 300 ticks at 100/s = 3 s of CPU over 60 s on 8 cores = 0.625 %.
+        assertEquals(0.625f, Diagnostics.cpuPercent(300, 100, 60_000, 8), 1e-4f)
+        assertEquals(0f, Diagnostics.cpuPercent(300, 100, 0, 8), 0f)
+    }
+
+    @Test fun approximateFiguresAreFlagged() {
+        val d = Diagnostics(
+            appKb = 60_000, wallpaperKb = 34_000, javaHeapKb = 1, nativeHeapKb = 1,
+            wallpaper = WallpaperStatus.State.Live, deviceAvailKb = 1, deviceTotalKb = 2,
+        )
+        assertFalse(d.approx)
+        assertTrue(d.copy(wallpaperApprox = true).approx)
+        assertTrue(d.copy(appApprox = true).approx)
+        // Running but unreadable: total is app only, and says so.
+        val unread = d.copy(wallpaperKb = null)
+        assertTrue(unread.wallpaperUnreadable)
+        assertTrue(unread.approx)
+        assertEquals(60_000L, unread.motionwallKb)
+        // Not running isn't "approximate".
+        val off = d.copy(wallpaperKb = null, wallpaper = null, wallpaperRunning = false)
+        assertFalse(off.approx)
     }
 
     @Test fun vmRssParsing() {

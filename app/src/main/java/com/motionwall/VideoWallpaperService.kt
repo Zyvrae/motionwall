@@ -11,6 +11,8 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import com.motionwall.diag.Diagnostics
+import android.os.SystemClock
 import android.service.wallpaper.WallpaperService
 import android.util.Log
 import android.view.GestureDetector
@@ -80,6 +82,21 @@ class VideoWallpaperService : WallpaperService() {
         private var reason: StillReason? = null
         private var lastStatus: WallpaperStatus.Status? = null
         private var destroyed = false
+        /** Phone too hot to decode ([PlayPolicy.hot]); tracked only while visible. */
+        private var hot = false
+        private var thermal: Any? = null // PowerManager.OnThermalStatusChangedListener (API 29+)
+        /** Our own PSS (kB), measured on show/hide, state changes and every [BEAT_MS] while live. */
+        private var pssKb: Long? = null
+        private var peakPssKb: Long? = null
+        private var lastSession: WallpaperStatus.Session? = null
+        private var video: VideoSession? = null
+        private var beating = false
+        private val beat = object : Runnable {
+            override fun run() {
+                measure(force = true)
+                main.postDelayed(this, BEAT_MS)
+            }
+        }
 
         private val controller = WallpaperController<Config, Resume>(
             config = {
@@ -133,8 +150,54 @@ class VideoWallpaperService : WallpaperService() {
         }
 
         override fun onVisibilityChanged(visible: Boolean) {
+            if (visible) watchHeat(true) // know the temperature before deciding
             controller.visibilityChanged(visible)
+            if (!visible) watchHeat(false)
             publishStatus()
+            measure()
+        }
+
+        /**
+         * Thermal status (Android 10+), only while visible: SEVERE or worse → the
+         * still, until it's back to MODERATE ([PlayPolicy.hot]).
+         */
+        private fun watchHeat(on: Boolean) {
+            if (Build.VERSION.SDK_INT < 29) return
+            val pm = app.getSystemService(PowerManager::class.java) ?: return
+            if (on) {
+                if (thermal != null) return
+                hot = PlayPolicy.hot(hot, pm.currentThermalStatus)
+                val l = PowerManager.OnThermalStatusChangedListener { status ->
+                    val h = PlayPolicy.hot(hot, status)
+                    if (h != hot) {
+                        hot = h
+                        Log.w(TAG, "wallpaper: thermal status $status, ${if (h) "showing the still to cool down" else "cooled, playing again"}")
+                        controller.refresh()
+                        publishStatus()
+                    }
+                }
+                pm.addThermalStatusListener(app.mainExecutor, l)
+                thermal = l
+            } else {
+                (thermal as? PowerManager.OnThermalStatusChangedListener)?.let(pm::removeThermalStatusListener)
+                thermal = null
+            }
+        }
+
+        /** Measure our own PSS off the main thread, then publish it. [force] = heartbeat write. */
+        private fun measure(force: Boolean = false) {
+            if (isPreview) return
+            memThread.execute {
+                val kb = Diagnostics.selfPssKb()
+                main.post {
+                    if (destroyed) return@post
+                    pssKb = kb ?: pssKb
+                    if (kb != null && lastStatus?.state == WallpaperStatus.State.Live) {
+                        peakPssKb = maxOf(peakPssKb ?: 0L, kb)
+                    }
+                    publishStatus(force)
+                }
+            }
         }
 
         override fun onTouchEvent(event: MotionEvent) {
@@ -143,6 +206,8 @@ class VideoWallpaperService : WallpaperService() {
 
         override fun onDestroy() {
             controller.destroy()
+            watchHeat(false)
+            main.removeCallbacks(beat); beating = false
             if (!isPreview) liveEngines--
             destroyed = true
             publishStatus()
@@ -165,13 +230,18 @@ class VideoWallpaperService : WallpaperService() {
                 batteryLow = PlayPolicy.isBatteryLow(level, scale, plugged),
                 powerSave = power.isPowerSaveMode,
                 userPaused = userPaused && settings.doubleTapToPause && !isPreview,
+                pauseWhenHot = settings.pauseWhenHot,
+                hot = hot,
             )
             reason = PlayPolicy.reason(c)
             return PlayPolicy.decide(c)
         }
 
-        /** Tell the app what we're doing (only when it changes; never for the chooser preview). */
-        private fun publishStatus() {
+        /**
+         * Tell the app what we're doing (only when it changes, or [force] for the
+         * heartbeat; never for the chooser preview).
+         */
+        private fun publishStatus(force: Boolean = false) {
             if (isPreview) return
             val state = when {
                 !controller.isOpen -> WallpaperStatus.State.Released
@@ -184,10 +254,23 @@ class VideoWallpaperService : WallpaperService() {
                 // Another real engine (e.g. a separate lock-screen one) may still be alive.
                 active = !destroyed || liveEngines > 0,
                 pid = android.os.Process.myPid(),
+                pssKb = pssKb,
+                peakPssKb = peakPssKb,
+                decoder = video?.decoder,
+                hardware = video?.decoder?.let { video?.hardware },
+                last = lastSession,
             )
-            if (s == lastStatus) return
+            // Heartbeat: every BEAT_MS only while live (no timers otherwise).
+            val live = state == WallpaperStatus.State.Live && !destroyed
+            if (live != beating) {
+                beating = live
+                if (live) main.postDelayed(beat, BEAT_MS) else main.removeCallbacks(beat)
+            }
+            val changed = s != lastStatus
+            if (!changed && !force) return
+            if (changed && lastStatus?.state != s.state) measure() // the new state's footprint
             lastStatus = s
-            WallpaperStatus.write(app, s)
+            WallpaperStatus.write(app, s.copy(beatMs = System.currentTimeMillis()))
         }
 
         // ---- Sessions ---------------------------------------------------------
@@ -233,12 +316,17 @@ class VideoWallpaperService : WallpaperService() {
             edit: Edit, s: AppSettings, w: Int, h: Int, resume: Resume?,
         ) : WallpaperSession<Resume> {
             private var released = false
+            private val cpuAtStart = Diagnostics.selfCpuTicks()
+            private val startedAt = SystemClock.elapsedRealtime()
+            val decoder: String? get() = if (player.decoding) player.decoderName else null
+            val hardware: Boolean get() = player.decoderHardware
             private val player = EditedPlayer(app, edit.parsedUri, audible = false, clearColor = BLACK).apply {
                 // Always muted; same framing, look (incl. wallpaper dim) and loop rule as Preview.
                 configure(edit.copy(muted = true), s.look(includeWallpaperDim = true), ignoreTrim = s.loopWhole)
                 setLive(false) // decide first; the controller turns it on
                 onRendererLost = { if (!released) lost(this@VideoSession) }
                 onFrameRate = { fps -> if (!released) setFrameRate(fps) }
+                onVideoInfo = { if (!released) publishStatus() }
             }
 
             init {
@@ -251,6 +339,7 @@ class VideoWallpaperService : WallpaperService() {
                     if (cached != null) useStill(cached) else extractStill(edit)
                 }
                 player.attachSurface(surfaceHolder.surface, w, h)
+                video = this
             }
 
             private fun useStill(b: Bitmap) {
@@ -270,11 +359,25 @@ class VideoWallpaperService : WallpaperService() {
                 }, "motionwall-still").start()
             }
 
+            /** Settings → Performance's "Last session": what played, and what it cost us in CPU. */
+            private fun recordSession() {
+                val name = player.decoderName ?: return // never decoded: nothing to report
+                val ms = SystemClock.elapsedRealtime() - startedAt
+                val cpu = cpuAtStart?.let { a -> Diagnostics.selfCpuTicks()?.let { it - a } } ?: return
+                lastSession = WallpaperStatus.Session(
+                    player.videoW, player.videoH, player.videoFps, name, player.decoderHardware,
+                    Diagnostics.cpuPercent(cpu, CLOCK_TICKS, ms, Runtime.getRuntime().availableProcessors()),
+                    ms / 1000,
+                )
+            }
+
             override fun showLive(on: Boolean) = player.setLive(on)
             override fun setShown(shown: Boolean) { if (shown) player.resume() else player.pause() }
             override fun resize(width: Int, height: Int) = player.resize(width, height)
             override fun release(): Resume {
                 released = true
+                if (video === this) video = null
+                recordSession()
                 val frame = player.snapshot()
                 val pos = player.positionMs
                 setFrameRate(0f)
@@ -288,6 +391,16 @@ class VideoWallpaperService : WallpaperService() {
         const val TAG = "motionwall"
         /** Non-preview engines alive in this process (main thread only). */
         var liveEngines = 0
+        /** Heartbeat + memory reading while live. */
+        const val BEAT_MS = 10_000L
+        /** USER_HZ; 100 on Android. */
+        val CLOCK_TICKS: Long by lazy {
+            try { android.system.Os.sysconf(android.system.OsConstants._SC_CLK_TCK) } catch (_: Exception) { 100L }
+        }
+        /** One idle thread for the occasional Debug.getMemoryInfo (slow-ish; never on main). */
+        val memThread: java.util.concurrent.ExecutorService by lazy {
+            java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "motionwall-mem").apply { isDaemon = true } }
+        }
         /** Behind/without a video: black, never a coloured flash. */
         const val BLACK = 0xFF000000.toInt()
     }

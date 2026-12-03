@@ -36,7 +36,8 @@ motionwall is a small, open-source Android app. Pick a clip from your gallery, f
 - **Smooth:** hardware decoding through Media3 ExoPlayer; every frame is shown at the moment the player scheduled it, and on Android 11+ the screen's refresh rate follows the video's frame rate (smoother on 90/120 Hz phones, and cheaper).
 - **Where it plays:** your home screen (default), or home and lock screen. motionwall never changes your lock screen unless you ask.
 - **Settings:** blur strength, background and wallpaper dimming, default speed, loop mode, where it plays, pause on low battery, double-tap to pause.
-- **See what it costs:** a live pill on the home page ("motionwall · 77 MB": the app and the wallpaper together) and a Performance section in Settings with the breakdown (app, wallpaper, Java and native heap), the wallpaper's state and, in small print, your phone's free RAM. Numbers refresh every second, only while you're looking at them.
+- **See what it costs:** a live pill on the home page ("motionwall · 77 MB": the app and the wallpaper together) and a Performance section in Settings: real memory (PSS) for the app and the wallpaper (with the wallpaper's peak while playing), the decoder in use (hardware or software), the last wallpaper session (resolution, frame rate, decoder, average CPU) and, in small print, your phone's free RAM. Each process measures itself, so it works on phones that hide memory details (ColorOS, HyperOS). If a phone only allows a rougher reading, the number is marked "approx." and a note says why. Numbers refresh every 2 seconds, only while you're looking at them.
+- **Stays cool:** hardware decoding whenever your phone has a decoder for the format; the blurred background is refreshed at most ~30 times a second; "Pause when the phone gets hot" (on by default) shows a still if Android reports the phone is running very hot and plays again once it has cooled. Preview and the editor tell you when a clip is heavier than your screen can show (for example 4K on a 720p screen, or 60 fps); your video is never changed.
 
 ## Built to sip battery
 
@@ -45,6 +46,7 @@ motionwall is a small, open-source Android app. Pick a clip from your gallery, f
 | Home screen visible | Decodes and plays the video with hardware decoding |
 | You open motionwall | The home page shows a still picture of your wallpaper, not the video, so the app stays small. Video plays only in Preview and the editor, and stops (decoder released) the moment you leave them |
 | You open an app or turn the screen off | Pauses at once, then releases the player and GPU completely 1.5 s later. It keeps one small picture of the last frame (~2.6 MB) so coming back is seamless |
+| The phone gets very hot (Android 10+) | Shows the still until it has cooled down (Settings → Pause when the phone gets hot) |
 | In the background | Nothing: no services, no wake locks, no polling |
 
 The wallpaper runs in its **own process**, separate from the app. It never carries the app's screens in memory, and the app itself can be closed completely while your wallpaper keeps playing.
@@ -72,6 +74,7 @@ The Current-wallpaper card tells you where it's playing right now.
 
 - **Battery saver is on**, or the battery is at 15% or less and not charging (Settings → Pause on low battery).
 - **You double-tapped to pause** (if Double-tap to pause is on). Double-tap again to play.
+- **Your phone is very hot** (Settings → Pause when the phone gets hot). It plays again once the phone has cooled down.
 
 The Current-wallpaper card on the home page tells you which one applies. On HyperOS, the launcher may also use double-tap to lock the screen.
 

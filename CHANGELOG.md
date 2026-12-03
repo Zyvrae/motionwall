@@ -55,7 +55,9 @@ Keep a Changelog; this project follows Semantic Versioning.
   retry/backoff, stall detection, PSS/VmRSS parsing and the shared config, and the
   lock-screen rule (with Home screen, opening the app and changing settings never write
   to the lock screen; only the confirmed action does), "is active" (system or a live engine,
-  stale pid, old status files) and Set as wallpaper (never opens the list by itself)
+  stale pid, old status files) and Set as wallpaper (never opens the list by itself), the
+  decoder filter, the thermal decision, the resolution/fps note, and the memory/status plumbing
+  (status encoding, pid/heartbeat liveness, CPU parsing, approximate-figure flags)
 
 ### Changed
 - Playback is Media3 ExoPlayer (core module only) instead of MediaPlayer, feeding the
@@ -79,7 +81,32 @@ Keep a Changelog; this project follows Semantic Versioning.
 - Renderer: redraws only when something changed; the still frame's blurred fill is
   computed once and reused (same quality); no per-frame allocations or uniform lookups
 
+- Heat, without lowering quality:
+  - Hardware decoding only: a decoder selector drops the platform's software decoders
+    (`OMX.google.*`, `c2.android.*`) whenever a hardware decoder exists for the format (software
+    stays only as the last resort). Settings → Performance shows the decoder and "Hardware" or
+    "Software"
+  - Live blur fill: the blurred background is refreshed at most ~30 times a second (every 2nd frame
+    of a 60 fps clip); the sharp video still updates every frame. Its buffer stays at 1/8 size
+    (unchanged), and it's still skipped entirely when the video covers the screen
+  - "Pause when the phone gets hot" (Settings, on by default, Android 10+): while the wallpaper is
+    visible it listens to the thermal status; SEVERE or worse → the still, until it's back to
+    MODERATE. Card: "Paused · cooling down"
+  - Preview / Editor note when a clip is heavier than the phone's own screen or above 30 fps, e.g.
+    "This video is 4K, but your screen is 720p. It will look the same in 720p and use far less
+    battery and heat." The video is never changed
+  - Performance → Last wallpaper session: resolution, frame rate, decoder, length and motionwall's
+    average CPU (from /proc/self/stat at the session's start and end; no polling)
+
 ### Fixed
+- RAM display on ColorOS (showed 209 MB): smaps_rollup is blocked there, and the VmRSS fallback
+  counts shared framework / GPU-driver pages in full. Now each process measures its own real
+  memory (PSS, `Debug.getMemoryInfo`): the app every 2 s while Landing/Settings is open, the
+  wallpaper on show/hide, state changes and every 10 s while playing, written to its status
+  file (with its peak while playing). Labelled "Real memory (PSS)"; any figure that still had to
+  use a fallback is marked "approx." with a plain note
+- "Wallpaper: Not running" on ColorOS (getRunningAppProcesses hides the process): running = the
+  status file's pid is our `:wallpaper` process in /proc, or a heartbeat from the last 25 s
 - "Not set as your wallpaper yet" while motionwall WAS the wallpaper (HyperOS, where
   `WallpaperManager.getWallpaperInfo()` doesn't report it): "is active" now also trusts
   the engine itself. A real (non-preview) engine records active + its process id in the

@@ -27,6 +27,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.RenderersFactory
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.audio.MediaCodecAudioRenderer
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
@@ -72,6 +73,13 @@ class EditedPlayer(
 ) : TextureView.SurfaceTextureListener {
 
     var onVideoSize: (w: Int, h: Int) -> Unit = { _, _ -> }
+    /** Size, frame rate or decoder became known or changed ([videoW], [videoFps], [decoderName]). */
+    var onVideoInfo: () -> Unit = {}
+    /** The file's own frame rate (not speed-adjusted); 0 = unknown. */
+    var videoFps = 0f; private set
+    /** The video decoder of the latest player (kept after release, for session stats). */
+    var decoderName: String? = null; private set
+    var decoderHardware = true; private set
     var onDuration: (ms: Long) -> Unit = {}
     var onFirstFrame: () -> Unit = {}
     /** The renderer can't draw to its output any more (EGL surface gone). */
@@ -339,7 +347,23 @@ class EditedPlayer(
 
     private fun reportFrameRate() {
         val fps = exo?.videoFormat?.frameRate ?: return
-        if (fps > 0f) onFrameRate(fps * edit.speed)
+        if (fps > 0f) {
+            if (fps != videoFps) { videoFps = fps; onVideoInfo() }
+            onFrameRate(fps * edit.speed)
+        }
+    }
+
+    private val analytics = object : AnalyticsListener {
+        override fun onVideoDecoderInitialized(
+            eventTime: AnalyticsListener.EventTime, decoderName: String,
+            initializedTimestampMs: Long, initializationDurationMs: Long,
+        ) {
+            if (decoderName == this@EditedPlayer.decoderName) return
+            this@EditedPlayer.decoderName = decoderName
+            decoderHardware = Decoders.isHardware(decoderName)
+            if (!decoderHardware) Log.w(TAG, "player: software decoder $decoderName (no hardware decoder for this format)")
+            onVideoInfo()
+        }
     }
 
     /** Point the player at the clip it should play now, starting at file position [startAt]. */
@@ -438,6 +462,7 @@ class EditedPlayer(
             if (w == videoW && size.height == videoH) return
             videoW = w; videoH = size.height
             onVideoSize(videoW, videoH)
+            onVideoInfo()
             pushFraming()
         }
 
@@ -461,6 +486,7 @@ class EditedPlayer(
         p.setVideoSurface(input)
         p.volume = 0f
         p.addListener(listener)
+        p.addAnalyticsListener(analytics)
         p.playWhenReady = false
         applyVolume() // sets the audio track before the first prepare
         // Resume (or recovery) position; else where a policy pause stopped it; else the trim start.
@@ -487,6 +513,7 @@ class EditedPlayer(
         hasSource = false
         clip = null
         p.removeListener(listener)
+        p.removeAnalyticsListener(analytics)
         p.release()
         onFrameRate(0f)
         if (clearFrame) renderer?.clearLive()
@@ -578,7 +605,7 @@ class EditedPlayer(
          */
         fun renderers(context: Context, audible: Boolean) = RenderersFactory { handler, video, audio, _, _ ->
             val v = MediaCodecVideoRenderer.Builder(context)
-                .setMediaCodecSelector(MediaCodecSelector.DEFAULT)
+                .setMediaCodecSelector(Decoders.hardwareFirst)
                 .setEnableDecoderFallback(true)
                 .setAllowedJoiningTimeMs(5_000)
                 .setEventHandler(handler)

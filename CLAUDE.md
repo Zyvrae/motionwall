@@ -139,9 +139,20 @@ screen is best-effort. Keep it simple: prefer removing code to adding it. Releas
   `wallpaper/SharedConfig` (atomic file write) and the engine reads it on every visible.
   Its state goes back the same way (`WallpaperStatus`).
 - No polling: timers only while there's work (grace release: one post; watchdog:
-  1 s only while frames are expected; RAM ticker: 1 s only while Landing/Settings is resumed).
-- RAM shown to the user is motionwall's own: app + wallpaper process, PSS from
-  `/proc/<pid>/smaps_rollup` (VmRSS fallback), headline + breakdown; device RAM small.
+  1 s only while frames are expected; RAM ticker: 2 s only while Landing/Settings is resumed;
+  wallpaper heartbeat: 10 s only while live).
+- RAM shown to the user is motionwall's own real memory (PSS), app + wallpaper, each measured
+  by its own process with `Debug.getMemoryInfo` (works on every OEM; ColorOS blocks smaps_rollup):
+  app every 2 s while Landing/Settings is resumed; wallpaper on show/hide, state changes and every
+  10 s while live (heartbeat), written to `WallpaperStatus` with its peak. Wallpaper "running" =
+  status pid is our `:wallpaper` in /proc OR heartbeat < 25 s (never getRunningAppProcesses).
+  Fallbacks (smaps_rollup, then VmRSS) are marked "approx." with a plain note; precise → no note.
+- Heat: `Decoders.hardwareFirst` drops software decoders (OMX.google.*, c2.android.*) when a
+  hardware one exists; live blur refreshed ≤ ~30 Hz (`LIVE_BLUR_MIN_NS`); thermal listener only
+  while visible, SEVERE+ → still until MODERATE (`PlayPolicy.hot`, "Pause when the phone gets
+  hot", default on); `VideoNote` in Preview/Editor compares against the phone's real screen
+  (never changes the video); last-session stats (res, fps, decoder, avg CPU from /proc/self/stat
+  start/end, no polling).
 - Hidden, after the grace period: decoder, GL/EGL and buffers gone; the process is at its idle
   baseline plus the ~2.6 MB resume frame. Decoding on-screen ~40–100MB (1080p–4K) is normal; the win
   is full release when hidden. No background work, services, or wake locks while
@@ -181,6 +192,9 @@ gesture mirrors on-screen back.
   track disabled when muted); 1.5 s grace release with resume frame + position and
   cross-fade; no empty presents, black clear; one shared GL thread; `setFrameRate` on API 30+;
   keyguard logic removed; RAM headline = motionwall total (PSS). Release APK ~1.5MB.
+- ✅ **ColorOS heat + RAM:** self-measured PSS in both processes, pid/heartbeat liveness,
+  "approx." notes; hardware-only decoding, ≤30 Hz live blur, thermal pause, resolution/fps note
+  vs the real screen, last-session stats.
 - ✅ **HyperOS fixes:** "is active" from the engine itself (status file + pid); no automatic
   live-wallpaper list after Set as wallpaper; Landing hero is a still (no player in the app on
   Landing), in-app decoder released in the background.
@@ -227,8 +241,10 @@ APK to test first, then the shrunk release.
 - `wallpaper/SharedConfig.kt` — app → wallpaper config file (Edit + AppSettings), and
   `WallpaperStatus` (wallpaper → app: Live / Still / Paused / Released, reason, user-paused).
 - `wallpaper/Recovery.kt` — pure `Backoff`, `StallWatch` + `Scheduler`.
-- `diag/Diagnostics.kt` — PSS (smaps_rollup; VmRSS fallback) for app + wallpaper, motionwall
-  total, heaps, device RAM.
+- `edit/Decoders.kt` — hardware-first `MediaCodecSelector`, software-name test, `isHardware`.
+- `edit/VideoNote.kt` — pure "heavier than your screen / above 30 fps" note.
+- `diag/Diagnostics.kt` — app PSS (Debug), wallpaper PSS from its status (smaps_rollup / VmRSS
+  fallbacks flagged approx.), liveness, decoder, last session, CPU-tick parsing, heaps, device RAM.
 - `ui/Performance.kt` — `rememberLive` (1 s ticker while resumed), `RamPill`, `PerformanceCard`.
 - `res/xml/wallpaper.xml` + `res/drawable/wallpaper_thumb.xml` — picker entry.
 - `ui/App.kt` — navigation (always starts at Landing), picker, back, drawer, splash.
@@ -248,6 +264,9 @@ APK to test first, then the shrunk release.
   hand-off, show/hide storm, no leaks/double-create, rebuild-once). `ClipTest` — clip/resume math.
 - `src/test/.../RecoveryTest.kt` — backoff, stall watchdog.
 - `src/test/.../SharedStateTest.kt` — config/status encoding, PSS/VmRSS parsing, motionwall total.
+- `src/test/.../HeatTest.kt` — decoder filter, resolution/fps note; `PlayPolicyTest` thermal
+  hysteresis; `SharedStateTest` status fields, liveness, CPU parsing, approx flags;
+  `DiagnosticsReadTest` (Robolectric) status file → Performance figures.
 - `src/test/.../SetFlowTest.kt`, `NoAutoChooserTest.kt` — Set as wallpaper never opens the list by
   itself; late engine start still counts; list only on ActivityNotFound or the user's tap.
 - `src/test/.../LockScreenRuleTest.kt` — Robolectric: motionwall active + Home screen → app open and

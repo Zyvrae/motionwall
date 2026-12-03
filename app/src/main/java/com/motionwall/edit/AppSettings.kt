@@ -28,6 +28,8 @@ data class AppSettings(
     // Where it plays
     val lockScreen: Boolean = false,
     val pauseOnLowBattery: Boolean = true,
+    /** Show the still while the phone reports SEVERE heat or worse (Android 10+). */
+    val pauseWhenHot: Boolean = true,
 ) {
     /** Renderer look for a wallpaper-like surface (preview, landing hero, wallpaper). */
     fun look(includeWallpaperDim: Boolean = true) = Look(
@@ -56,6 +58,7 @@ class SettingsStore(context: Context) {
             doubleTapToPause = prefs.getBoolean("doubleTap", d.doubleTapToPause),
             lockScreen = prefs.getBoolean("lock", d.lockScreen),
             pauseOnLowBattery = prefs.getBoolean("lowBattery", d.pauseOnLowBattery),
+            pauseWhenHot = prefs.getBoolean("hot", d.pauseWhenHot),
         )
     }
 
@@ -70,6 +73,7 @@ class SettingsStore(context: Context) {
             .putBoolean("doubleTap", s.doubleTapToPause)
             .putBoolean("lock", s.lockScreen)
             .putBoolean("lowBattery", s.pauseOnLowBattery)
+            .putBoolean("hot", s.pauseWhenHot)
             .apply()
         // Coalesced off-thread write, so a slider drag stays cheap.
         SharedConfig.publish(app, EditStore(app).saved(), s)

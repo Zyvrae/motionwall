@@ -4,7 +4,7 @@ package com.motionwall.wallpaper
 enum class Show { Live, Still }
 
 /** Why the wallpaper shows its still instead of video. */
-enum class StillReason { NoVideo, UserPaused, PowerSave, LowBattery }
+enum class StillReason { NoVideo, UserPaused, PowerSave, LowBattery, Hot }
 
 /**
  * Everything the "should it play?" decision depends on, read when it's needed
@@ -22,6 +22,10 @@ data class Conditions(
     val powerSave: Boolean,
     /** Double-tapped to pause (only counts while Double-tap to pause is on). */
     val userPaused: Boolean,
+    /** Settings → Pause when the phone gets hot. */
+    val pauseWhenHot: Boolean = false,
+    /** [PlayPolicy.hot]: the phone is (still) too hot to decode. */
+    val hot: Boolean = false,
 )
 
 /** The outcome of "Set as wallpaper" ([PlayPolicy.setAction]). */
@@ -61,7 +65,22 @@ object PlayPolicy {
         c.userPaused -> StillReason.UserPaused
         c.pauseOnLowBattery && c.powerSave -> StillReason.PowerSave
         c.pauseOnLowBattery && c.batteryLow -> StillReason.LowBattery
+        c.pauseWhenHot && c.hot -> StillReason.Hot
         else -> null
+    }
+
+    /** PowerManager.THERMAL_STATUS_MODERATE / SEVERE (constants inlined: API 29+). */
+    const val THERMAL_MODERATE = 2
+    const val THERMAL_SEVERE = 3
+
+    /**
+     * Too hot to decode? SEVERE or worse → yes; back to MODERATE or cooler → no;
+     * anything in between keeps the previous answer (hysteresis).
+     */
+    fun hot(wasHot: Boolean, thermalStatus: Int): Boolean = when {
+        thermalStatus >= THERMAL_SEVERE -> true
+        thermalStatus <= THERMAL_MODERATE -> false
+        else -> wasHot
     }
 
     /** One-line status for the Current-wallpaper card: why it's paused, or where it plays. */
@@ -71,6 +90,7 @@ object PlayPolicy {
             StillReason.UserPaused -> "Paused · double-tap the home screen to play"
             StillReason.PowerSave -> "Paused · battery saver"
             StillReason.LowBattery -> "Paused · low battery"
+            StillReason.Hot -> "Paused · cooling down"
             StillReason.NoVideo -> "Paused · video not available"
             null -> when {
                 !p.wantsLock -> "Playing on your home screen"
