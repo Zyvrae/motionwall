@@ -17,6 +17,10 @@
   <img src="docs/screenshots/editor.png" width="200" alt="Editor screen">&nbsp;
   <img src="docs/screenshots/settings.png" width="200" alt="Settings screen">
 </p>
+<p align="center">
+  <img src="docs/screenshots/drawer.png" width="200" alt="Navigation drawer">&nbsp;
+  <img src="docs/screenshots/howitworks.png" width="200" alt="How it works page">
+</p>
 
 motionwall is a small, open-source Android app. Pick a clip from your gallery, frame and trim it, and set it as your home-screen wallpaper. The video loops silently while your home screen is showing, and the player is fully released the moment you open an app or turn the screen off, so it costs nothing in the background.
 
