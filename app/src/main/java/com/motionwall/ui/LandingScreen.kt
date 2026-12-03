@@ -1,10 +1,22 @@
 package com.motionwall.ui
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.media.MediaMetadataRetriever
+import com.motionwall.edit.StillCache
+import com.motionwall.edit.Look
+import com.motionwall.edit.Framing
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.blur
+import androidx.compose.runtime.remember
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.Canvas
+import android.graphics.RectF
+import android.graphics.Paint
 import android.net.Uri
-import android.os.Build
 import android.provider.OpenableColumns
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -52,7 +64,7 @@ import java.util.Locale
 
 /**
  * Landing: scrollable, ONE primary action. Body = hero frame (display-only:
- * current wallpaper muted, or the wordmark) + headline + "Choose a video" +
+ * a still of the current wallpaper, never a player; or the wordmark) + headline + "Choose a video" +
  * the Current-wallpaper card. How it works / Settings live in the drawer.
  * The contour motif sits behind the header and the field around the hero.
  */
@@ -64,10 +76,22 @@ fun LandingScreen(
     onMenu: () -> Unit,
     onPick: () -> Unit,
     onManage: () -> Unit,
+    /** Opens the system live-wallpaper list; only offered while motionwall isn't active. */
+    onOpenList: () -> Unit = {},
     /** Live RAM + card status (refreshed by the caller while Landing is on screen). */
     live: Live? = null,
 ) {
     val scroll = rememberScrollState()
+    val context = LocalContext.current
+    // The cached first trimmed frame (StillCache, ~1 MB): extracted once per edit, then just read.
+    val still by produceState<ImageBitmap?>(null, current?.uri, current?.trimStartMs) {
+        value = current?.let { e ->
+            withContext(Dispatchers.IO) {
+                StillCache.ensure(context, e)
+                StillCache.load(context, e)?.asImageBitmap()
+            }
+        }
+    }
     Box(Modifier.fillMaxSize()) {
         // Decorative layer: fixed behind everything, never over content.
         Box(Modifier.fillMaxWidth().fillMaxHeight(0.75f).contours())
@@ -87,11 +111,8 @@ fun LandingScreen(
                     ) {
                         DeviceFrame(screenAspect) {
                             if (current != null) {
-                                val player = rememberEditedPlayer(current.parsedUri)
-                                VideoTexture(
-                                    player, current, Modifier.fillMaxSize(), forceMuted = true,
-                                    look = settings.look(), ignoreTrim = settings.loopWhole,
-                                )
+                                // A still, never a player: Landing decodes no video at all.
+                                still?.let { StillFrame(it, current, settings.look()) }
                             } else {
                                 Wordmark(19.sp, Modifier.align(Alignment.Center), color = Snow)
                             }
@@ -107,7 +128,10 @@ fun LandingScreen(
 
                     if (current != null) {
                         SectionTitle("Current wallpaper", Modifier.padding(top = 8.dp))
-                        CurrentWallpaperCard(current, screenAspect, live?.status, onManage = onManage, onChange = onPick)
+                        CurrentWallpaperCard(
+                            current, still, screenAspect, live?.status, onManage = onManage, onChange = onPick,
+                            onOpenList = onOpenList.takeIf { live?.active == false },
+                        )
                     }
                     Spacer(Modifier.height(12.dp))
                     RamPill(live?.ram)
@@ -162,15 +186,18 @@ private fun LandingHeader(scrolled: Boolean, onMenu: () -> Unit) {
 @Composable
 fun CurrentWallpaperCard(
     edit: Edit,
+    still: ImageBitmap?,
     screenAspect: Float,
     /** e.g. "Paused · battery saver"; null while it's being worked out. */
     status: String?,
     onManage: () -> Unit,
     onChange: () -> Unit,
+    /** Non-null while motionwall isn't the wallpaper: a small "Open wallpaper list" text button. */
+    onOpenList: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
-    val info by produceState<Pair<String, ImageBitmap?>>("Your video" to null, edit.uri, edit.trimStartMs) {
-        value = withContext(Dispatchers.IO) { describe(context, edit.parsedUri, edit.trimStartMs) }
+    val name by produceState("Your video", edit.uri) {
+        value = withContext(Dispatchers.IO) { displayName(context, edit.parsedUri) }
     }
     val thumbW = 84.dp
     val thumbH = (thumbW / screenAspect).coerceIn(140.dp, 184.dp)
@@ -182,7 +209,7 @@ fun CurrentWallpaperCard(
                     .clip(RoundedCornerShape(14.dp))
                     .background(GlacierDeep),
             ) {
-                info.second?.let {
+                still?.let {
                     Image(it, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
                 }
             }
@@ -190,7 +217,7 @@ fun CurrentWallpaperCard(
             Column(Modifier.weight(1f).fillMaxHeight()) {
                 BasicText("Your wallpaper", style = Type.label.copy(color = Navy62), maxLines = 1)
                 Spacer(Modifier.height(4.dp))
-                BasicText(info.first, style = Type.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                BasicText(name, style = Type.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(4.dp))
                 BasicText(
                     summary(edit), style = Type.label.copy(color = Navy62),
@@ -206,6 +233,17 @@ fun CurrentWallpaperCard(
                     Pill("Change", PillStyle.Frost, onChange, compact = true)
                 }
             }
+        }
+        if (onOpenList != null) {
+            // Not active yet: a quiet way back to the system list. Never opened automatically.
+            BasicText(
+                "Open wallpaper list",
+                style = Type.label.copy(color = GlacierDeep, textDecoration = TextDecoration.Underline),
+                modifier = Modifier
+                    .padding(top = 8.dp)
+                    .clickable(onClickLabel = "Open the system live wallpaper list", role = Role.Button, onClick = onOpenList)
+                    .padding(vertical = 6.dp),
+            )
         }
     }
 }
@@ -225,24 +263,33 @@ private fun summary(e: Edit): String {
     return parts.joinToString(" · ")
 }
 
-private fun describe(context: Context, uri: Uri, atMs: Long): Pair<String, ImageBitmap?> {
-    val name = try {
-        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-            if (c.moveToFirst()) c.getString(0) else null
-        }
-    } catch (_: Exception) {
-        null
-    }?.substringBeforeLast('.')?.takeIf { it.isNotBlank() } ?: "Your video"
-    val r = MediaMetadataRetriever()
-    val thumb: Bitmap? = try {
-        r.setDataSource(context, uri)
-        val us = atMs * 1000L
-        if (Build.VERSION.SDK_INT >= 27) r.getScaledFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 270, 540)
-        else r.getFrameAtTime(us, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-    } catch (_: Exception) {
-        null
-    } finally {
-        try { r.release() } catch (_: Exception) {}
+private fun displayName(context: Context, uri: Uri): String = try {
+    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+        if (c.moveToFirst()) c.getString(0) else null
     }
-    return name to thumb?.asImageBitmap()
+} catch (_: Exception) {
+    null
+}?.substringBeforeLast('.')?.takeIf { it.isNotBlank() } ?: "Your video"
+
+/**
+ * The wallpaper's look from one still: the same framing matrix as the renderer,
+ * over a cover-scaled, dimmed (and on API 31+ blurred) copy where the video leaves
+ * gaps, then the wallpaper dim. Pixels only; no decoder, no GL.
+ */
+@Composable
+private fun StillFrame(still: ImageBitmap, edit: Edit, look: Look) {
+    val bmp = remember(still) { still.asAndroidBitmap() }
+    val paint = remember { Paint(Paint.FILTER_BITMAP_FLAG) }
+    Box(Modifier.fillMaxSize()) {
+        Image(
+            still, null, contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize().graphicsLayer { scaleX = 1.1f; scaleY = 1.1f }.blur((look.blur * 40).dp),
+        )
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = look.backgroundDim)))
+        Canvas(Modifier.fillMaxSize()) {
+            val m = Framing.contentMatrix(RectF(0f, 0f, size.width, size.height), bmp.width, bmp.height, edit)
+            drawIntoCanvas { it.nativeCanvas.drawBitmap(bmp, m, paint) }
+        }
+        if (look.wallpaperDim > 0f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = look.wallpaperDim)))
+    }
 }

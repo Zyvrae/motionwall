@@ -22,7 +22,10 @@ import com.motionwall.edit.Edit
 import com.motionwall.edit.EditedPlayer
 import com.motionwall.edit.Look
 
-/** A player for [uri] that plays only while the Activity is started and is released on dispose. */
+/**
+ * A player for [uri] (Preview / Editor only) that decodes only while the Activity is
+ * started (stopped → decoder released) and is released entirely when the screen leaves.
+ */
 @Composable
 fun rememberEditedPlayer(uri: Uri): EditedPlayer {
     val context = LocalContext.current.applicationContext
@@ -31,8 +34,9 @@ fun rememberEditedPlayer(uri: Uri): EditedPlayer {
     DisposableEffect(player, lifecycle) {
         val observer = LifecycleEventObserver { _, e ->
             when (e) {
-                Lifecycle.Event.ON_START -> player.resume()
-                Lifecycle.Event.ON_STOP -> player.pause()
+                Lifecycle.Event.ON_START -> { player.setLive(true); player.resume() }
+                // In the background: no decoder at all (it restarts at the same position).
+                Lifecycle.Event.ON_STOP -> { player.pause(); player.setLive(false) }
                 else -> Unit
             }
         }

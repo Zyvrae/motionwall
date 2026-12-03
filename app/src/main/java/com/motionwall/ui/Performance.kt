@@ -36,7 +36,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /** One refresh of the live numbers + the card's status line. */
-data class Live(val ram: Diagnostics, val status: String)
+data class Live(val ram: Diagnostics, val status: String, val active: Boolean)
 
 /**
  * Live diagnostics, refreshed every second on a background thread, and ONLY
@@ -55,7 +55,8 @@ fun rememberLive(enabled: Boolean, settings: AppSettings, hasVideo: Boolean): Li
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
                 live = withContext(Dispatchers.IO) {
-                    Live(Diagnostics.read(context), WallpaperApply.cardStatus(context, s, video))
+                    val active = WallpaperApply.isActive(context)
+                    Live(Diagnostics.read(context), WallpaperApply.cardStatus(context, s, video, active), active)
                 }
                 delay(1_000)
             }

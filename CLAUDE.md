@@ -40,12 +40,14 @@ help page and a settings page.
   **fixed ~900ms timer** (coroutine `delay`, never an animation-completion callback,
   so it works with system animations off) it cross-fades to Landing. No morph;
   reduced-motion → instant.
-- **Landing:** scrollable ("motionwall · N MB" pill under the Current-wallpaper card); `☰` top-right opens the drawer **from the right** (Home /
+- **Landing:** hero = the cached still of the current edit (StillCache, framed/blurred/dimmed
+  like the wallpaper) — **no player on Landing**; scrollable ("motionwall · N MB" pill under the Current-wallpaper card); `☰` top-right opens the drawer **from the right** (Home /
   My wallpaper / How it works / Settings / About); hero frame is **display-only**;
   "Choose a video" is the primary picker trigger; "Current wallpaper" preview card
   (thumbnail, name, status, Manage / Change). No How-it-works/Settings cards (v5).
 - **Preview:** video hero in the device frame; Change video / Edit / Set as
-  wallpaper; back → Landing.
+  wallpaper; back → Landing. In-app players exist only in Preview / Editor: released when
+  the screen leaves, decoder released on ON_STOP (resumes at the same position).
 - **Editor:** zoom 0.5×–5×; Frame tab has Fill / Fit with blur / Stretch presets and
   snap-to-centre/edge guides; panel is glacier-tinted, not white.
 - **Sound:** editor + preview honour `Edit.muted` (media stream, transient audio
@@ -63,6 +65,16 @@ help page and a settings page.
   wallpaper" — a deliberate tap, not automatic.
 - The set live-wallpaper persists on the home screen independently of what the app
   opens to.
+
+## "Set as wallpaper" & "is active"
+- **Is active** = `getWallpaperInfo()` matches OR `WallpaperStatus` says a NON-preview engine is
+  alive (written on create / visibility changes, `active=false` on destroy, with its pid; the app
+  trusts it only while `/proc/<pid>/cmdline` is `<pkg>:wallpaper`). HyperOS doesn't report live
+  wallpapers through WallpaperManager. Always go through `WallpaperApply.isActive`.
+- Not active → `ACTION_CHANGE_LIVE_WALLPAPER` with our component; the list
+  (`ACTION_LIVE_WALLPAPER_CHOOSER`) only on `ActivityNotFoundException`. On return, re-check at
+  500 ms and 1.5 s (`SetFlow`). Still not active → card status + "Open wallpaper list" text
+  button. **Never auto-launch the list** (`SetFlowTest`, `NoAutoChooserTest`).
 
 ## Editing model (non-destructive — never re-encode)
 Store edits as parameters only (scale/zoom 0.5–5×, x/y offset, rotation, trim
@@ -169,6 +181,9 @@ gesture mirrors on-screen back.
   track disabled when muted); 1.5 s grace release with resume frame + position and
   cross-fade; no empty presents, black clear; one shared GL thread; `setFrameRate` on API 30+;
   keyguard logic removed; RAM headline = motionwall total (PSS). Release APK ~1.5MB.
+- ✅ **HyperOS fixes:** "is active" from the engine itself (status file + pid); no automatic
+  live-wallpaper list after Set as wallpaper; Landing hero is a still (no player in the app on
+  Landing), in-app decoder released in the background.
 - ✅ **Home-screen hardening + opt-in lock screen:** frame pacing via presentation timestamps;
   exact resume seek; local-file buffers; no audio renderer in the wallpaper; VFR-safe stall
   watchdog; full-precision resume frame. Lock screen never touched automatically (auto
@@ -205,7 +220,10 @@ APK to test first, then the shrunk release.
   hidden + release after the grace period, resume hand-off, rebuild on config change, double-tap.
 - `wallpaper/LockScreen.kt` — `LockScreenWriter` (the only lock-screen writes: explicit, confirmed
   "still of this video" / "chosen photo") + read-only `showsMotionwall`.
-- `wallpaper/WallpaperApply.kt` — is-active check + change/chooser intents + card status line.
+- `wallpaper/WallpaperApply.kt` — `isActive` (system OR live engine) + change/chooser intents + card
+  status line + `HandlerScheduler`.
+- `wallpaper/SetFlow.kt` — pure Set-as-wallpaper flow: change intent, list only if missing, delayed
+  re-check, never auto-opens the list.
 - `wallpaper/SharedConfig.kt` — app → wallpaper config file (Edit + AppSettings), and
   `WallpaperStatus` (wallpaper → app: Live / Still / Paused / Released, reason, user-paused).
 - `wallpaper/Recovery.kt` — pure `Backoff`, `StallWatch` + `Scheduler`.
@@ -230,6 +248,8 @@ APK to test first, then the shrunk release.
   hand-off, show/hide storm, no leaks/double-create, rebuild-once). `ClipTest` — clip/resume math.
 - `src/test/.../RecoveryTest.kt` — backoff, stall watchdog.
 - `src/test/.../SharedStateTest.kt` — config/status encoding, PSS/VmRSS parsing, motionwall total.
+- `src/test/.../SetFlowTest.kt`, `NoAutoChooserTest.kt` — Set as wallpaper never opens the list by
+  itself; late engine start still counts; list only on ActivityNotFound or the user's tap.
 - `src/test/.../LockScreenRuleTest.kt` — Robolectric: motionwall active + Home screen → app open and
   settings changes never write the lock screen; only the confirmed action does (fake writer).
 

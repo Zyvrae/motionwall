@@ -36,13 +36,14 @@ motionwall is a small, open-source Android app. Pick a clip from your gallery, f
 - **Smooth:** hardware decoding through Media3 ExoPlayer; every frame is shown at the moment the player scheduled it, and on Android 11+ the screen's refresh rate follows the video's frame rate (smoother on 90/120 Hz phones, and cheaper).
 - **Where it plays:** your home screen (default), or home and lock screen. motionwall never changes your lock screen unless you ask.
 - **Settings:** blur strength, background and wallpaper dimming, default speed, loop mode, where it plays, pause on low battery, double-tap to pause.
-- **See what it costs:** a live pill on the home page ("motionwall · 92 MB": the app and the wallpaper together) and a Performance section in Settings with the breakdown (app, wallpaper, Java and native heap), the wallpaper's state and, in small print, your phone's free RAM. Numbers refresh every second, only while you're looking at them.
+- **See what it costs:** a live pill on the home page ("motionwall · 77 MB": the app and the wallpaper together) and a Performance section in Settings with the breakdown (app, wallpaper, Java and native heap), the wallpaper's state and, in small print, your phone's free RAM. Numbers refresh every second, only while you're looking at them.
 
 ## Built to sip battery
 
 | When | What motionwall does |
 |---|---|
 | Home screen visible | Decodes and plays the video with hardware decoding |
+| You open motionwall | The home page shows a still picture of your wallpaper, not the video, so the app stays small. Video plays only in Preview and the editor, and stops (decoder released) the moment you leave them |
 | You open an app or turn the screen off | Pauses at once, then releases the player and GPU completely 1.5 s later. It keeps one small picture of the last frame (~2.6 MB) so coming back is seamless |
 | In the background | Nothing: no services, no wake locks, no polling |
 
@@ -53,6 +54,7 @@ Edits are stored as a few numbers (zoom, offset, trim points, speed) and applied
 ## Where it plays
 
 - **Home screen** (default): motionwall is your home-screen wallpaper and never touches the lock screen. Your lock screen shows whatever your phone puts there (on some phones that's the same live wallpaper, on others your own lock-screen picture).
+- **Set as wallpaper** opens your phone's wallpaper screen with motionwall ready: tap **Set wallpaper**. If you back out, the Current-wallpaper card says "Not set as your wallpaper yet" and offers **Open wallpaper list**; motionwall never opens that list on its own.
 - **Home and lock**: when you tap **Set as wallpaper**, the system wallpaper screen opens: tap **Set wallpaper** and choose **Home and lock screen**.
 - **Lock screen picture** (optional, Settings → Where it plays): **Put a still of this video on the lock screen** (a frame framed exactly like the wallpaper) or **Choose lock screen image**. Both ask first, because they replace your current lock-screen wallpaper. You can also set a lock-screen photo any time in your phone's own wallpaper settings.
 
@@ -62,7 +64,7 @@ The Current-wallpaper card tells you where it's playing right now.
 
 1. Download the latest APK from [Releases](https://github.com/Zyvrae/motionwall/releases).
 2. Open it on your phone and allow installs from that source when Android asks.
-3. On Xiaomi, Redmi and POCO phones (HyperOS / MIUI), turn on **Autostart** for motionwall so the wallpaper keeps running.
+3. On Xiaomi, Redmi and POCO phones (HyperOS / MIUI), turn on **Autostart** for motionwall so the wallpaper keeps running. (HyperOS doesn't always tell apps which live wallpaper is set; motionwall asks its own wallpaper instead, so the card is right there too.)
 
 ## FAQ
 

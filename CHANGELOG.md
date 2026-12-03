@@ -9,9 +9,12 @@ Keep a Changelog; this project follows Semantic Versioning.
 - `VideoWallpaperService`: the edited video as a live home-screen wallpaper, drawn by the
   same `EditedPlayer` + `GlVideoRenderer` pipeline (same `Edit` + `Look`) as Preview.
   Always muted.
-- "Set as wallpaper": opens the system live-wallpaper screen with motionwall preselected,
-  falls back to the live-wallpaper list (with a hint) where that's ignored (e.g. HyperOS);
-  if motionwall is already the wallpaper it just saves ("Wallpaper updated").
+- "Set as wallpaper": opens the system live-wallpaper screen with motionwall preselected
+  (`ACTION_CHANGE_LIVE_WALLPAPER`); the live-wallpaper list (with a hint) only if that
+  screen doesn't exist on the phone. If motionwall is already the wallpaper it just saves
+  ("Wallpaper updated"). Back from the system screen, it re-checks shortly after (the
+  engine starts asynchronously); if motionwall still isn't the wallpaper, the card / Preview
+  say so with a small "Open wallpaper list" button. The list is never opened by itself
 - Still frame: the first trimmed frame is cached once per edit and drawn instantly
   through the same pipeline on a cold start, then cross-faded to live video
 - Seamless resume: before the wallpaper lets go of its player it keeps the last frame
@@ -51,7 +54,8 @@ Keep a Changelog; this project follows Semantic Versioning.
   quick return, resume hand-off, a 500-step show/hide storm), clip/resume math,
   retry/backoff, stall detection, PSS/VmRSS parsing and the shared config, and the
   lock-screen rule (with Home screen, opening the app and changing settings never write
-  to the lock screen; only the confirmed action does)
+  to the lock screen; only the confirmed action does), "is active" (system or a live engine,
+  stale pid, old status files) and Set as wallpaper (never opens the list by itself)
 
 ### Changed
 - Playback is Media3 ExoPlayer (core module only) instead of MediaPlayer, feeding the
@@ -76,6 +80,21 @@ Keep a Changelog; this project follows Semantic Versioning.
   computed once and reused (same quality); no per-frame allocations or uniform lookups
 
 ### Fixed
+- "Not set as your wallpaper yet" while motionwall WAS the wallpaper (HyperOS, where
+  `WallpaperManager.getWallpaperInfo()` doesn't report it): "is active" now also trusts
+  the engine itself. A real (non-preview) engine records active + its process id in the
+  wallpaper status file on create and on every visibility change, and inactive on destroy;
+  the app counts that only while that `:wallpaper` process is alive (so a killed process
+  can't leave a stale "active"). Used everywhere: card status, Set as wallpaper, Where it plays
+- After setting the wallpaper the app opened the default live-wallpaper list: the
+  "came back within 1.5 s" heuristic and the automatic list launch are gone
+- RAM: the Landing hero decoded the video live in the app process (the pill read
+  "motionwall · 241 MB" on a device). Landing now shows the cached still of the edit
+  (the first trimmed frame, ~1 MB, framed, blurred-filled and dimmed like the wallpaper)
+  with no player at all; the Current-wallpaper card reuses it. Video plays in the app only
+  in Preview and the Editor; their player is released when you leave the screen, and its
+  decoder is released while the app is in the background (it picks up at the same spot).
+  Every in-app player uses the same small local-file buffers as the wallpaper (2–4 s, ≤16 MB)
 - Blue flash on screen-on, a delay and "cut" on unlock, stuck after rapid on/off, a
   stuck lock screen and choppy playback (device test): fixed by the resume frame, the
   grace-period release, the single GL thread, no empty presents, ExoPlayer and

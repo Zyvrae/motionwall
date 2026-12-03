@@ -8,7 +8,9 @@ import com.motionwall.wallpaper.SharedConfig
 import com.motionwall.wallpaper.StillReason
 import com.motionwall.wallpaper.WallpaperStatus
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Cross-process config/status files and /proc parsing. */
@@ -37,9 +39,37 @@ class SharedStateTest {
             WallpaperStatus.Status(WallpaperStatus.State.Still, StillReason.PowerSave, true),
             WallpaperStatus.Status(WallpaperStatus.State.Paused, null, false),
             WallpaperStatus.Status(WallpaperStatus.State.Released, null, true),
+            WallpaperStatus.Status(WallpaperStatus.State.Live, null, false, active = true, pid = 4242),
+            WallpaperStatus.Status(WallpaperStatus.State.Released, null, false, active = false, pid = 4242),
         )) assertEquals(st, WallpaperStatus.decode(WallpaperStatus.encode(st)))
+        // Files written before the active/pid fields: still readable, "not active".
+        assertEquals(
+            WallpaperStatus.Status(WallpaperStatus.State.Still, StillReason.PowerSave, true),
+            WallpaperStatus.decode("Still PowerSave true"),
+        )
         assertNull(WallpaperStatus.decode("???"))
         assertNull(WallpaperStatus.decode(null))
+    }
+
+    @Test fun activeWhenSystemSaysSo() {
+        assertTrue(WallpaperStatus.isActive(true, null) { false })
+    }
+
+    @Test fun activeFromALiveNonPreviewEngine() {
+        // HyperOS: getWallpaperInfo() says nothing, but our engine is alive.
+        val alive = WallpaperStatus.Status(WallpaperStatus.State.Released, null, false, active = true, pid = 77)
+        assertTrue(WallpaperStatus.isActive(false, alive) { it == 77 })
+    }
+
+    @Test fun notActiveWhenEngineGoneOrStale() {
+        val destroyed = WallpaperStatus.Status(WallpaperStatus.State.Released, null, false, active = false, pid = 77)
+        assertFalse(WallpaperStatus.isActive(false, destroyed) { true })
+        // Process killed without onDestroy: the pid no longer belongs to our wallpaper process.
+        val stale = destroyed.copy(active = true)
+        assertFalse(WallpaperStatus.isActive(false, stale) { false })
+        // Old-format file (no pid), or no file at all.
+        assertFalse(WallpaperStatus.isActive(false, WallpaperStatus.decode("Live - false")) { true })
+        assertFalse(WallpaperStatus.isActive(false, null) { true })
     }
 
     @Test fun vmRssParsing() {

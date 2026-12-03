@@ -6,22 +6,30 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import com.motionwall.edit.AppSettings
 import com.motionwall.VideoWallpaperService
 
 /** Asking the system to use motionwall as the live wallpaper. */
 object WallpaperApply {
-    /** ACTION_CHANGE_LIVE_WALLPAPER returning faster than this without applying = the system ignored it. */
-    const val IGNORED_WITHIN_MS = 1500L
-
     fun component(context: Context) = ComponentName(context, VideoWallpaperService::class.java)
 
-    /** Is motionwall the current (home) live wallpaper? */
-    fun isActive(context: Context): Boolean = try {
-        WallpaperManager.getInstance(context).wallpaperInfo?.component == component(context)
-    } catch (_: Exception) {
-        false
+    /**
+     * Is motionwall the current live wallpaper? getWallpaperInfo() OR the engine's
+     * own "I'm alive" record ([WallpaperStatus.isActive]): HyperOS doesn't always
+     * report a live wallpaper through WallpaperManager.
+     */
+    fun isActive(context: Context): Boolean {
+        val system = try {
+            WallpaperManager.getInstance(context).wallpaperInfo?.component == component(context)
+        } catch (_: Exception) {
+            false
+        }
+        return WallpaperStatus.isActive(system, WallpaperStatus.read(context)) {
+            WallpaperStatus.wallpaperProcessAlive(context, it)
+        }
     }
 
     /** The system preview for motionwall, with its own "Set wallpaper" button. */
@@ -37,7 +45,7 @@ object WallpaperApply {
      * plays. Same [PlayPolicy] rules the wallpaper uses, read now (no receiver).
      * Off the main thread is fine; it's a few system-service calls.
      */
-    fun cardStatus(context: Context, settings: AppSettings, hasVideo: Boolean): String {
+    fun cardStatus(context: Context, settings: AppSettings, hasVideo: Boolean, active: Boolean = isActive(context)): String {
         val battery = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         val level = battery?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
         val scale = battery?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
@@ -50,7 +58,6 @@ object WallpaperApply {
             powerSave = power.isPowerSaveMode,
             userPaused = settings.doubleTapToPause && WallpaperStatus.read(context)?.userPaused == true,
         )
-        val active = isActive(context)
         val p = Placement(
             active = active,
             wantsLock = settings.lockScreen,
@@ -58,4 +65,10 @@ object WallpaperApply {
         )
         return PlayPolicy.cardStatus(c, p)
     }
+}
+
+/** [Scheduler] on a [Handler] (the app's main thread by default). */
+class HandlerScheduler(private val handler: Handler = Handler(Looper.getMainLooper())) : Scheduler {
+    override fun post(delayMs: Long, task: Runnable) { handler.postDelayed(task, delayMs) }
+    override fun cancel(task: Runnable) = handler.removeCallbacks(task)
 }

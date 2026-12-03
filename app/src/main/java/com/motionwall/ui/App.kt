@@ -32,14 +32,15 @@ import com.motionwall.wallpaper.LockScreen
 import com.motionwall.wallpaper.LockScreenWriter
 import com.motionwall.wallpaper.PlayPolicy
 import com.motionwall.wallpaper.SetAction
+import com.motionwall.wallpaper.SetFlow
+import com.motionwall.wallpaper.HandlerScheduler
+import androidx.compose.runtime.DisposableEffect
 import com.motionwall.wallpaper.WallpaperApply
 import androidx.activity.result.PickVisualMediaRequest
 import kotlinx.coroutines.delay
 import android.content.ActivityNotFoundException
 import android.content.Context
-import android.os.SystemClock
 import android.widget.Toast
-import androidx.compose.runtime.mutableLongStateOf
 
 /**
  * Navigation. Always connected, never a one-way door:
@@ -116,28 +117,41 @@ fun MotionwallApp(
 
     // ---- Set as wallpaper ------------------------------------------------------
     // Active already → the running engine reloads the saved edit on its next
-    // visible; just confirm. Otherwise ask the system to preview motionwall
-    // (ACTION_CHANGE_LIVE_WALLPAPER). If that's missing, or the system ignores
-    // it (HyperOS can return at once without showing anything), fall back to the
-    // live-wallpaper list with a hint.
+    // visible; just confirm. Otherwise open the system preview for motionwall
+    // (ACTION_CHANGE_LIVE_WALLPAPER); the live-wallpaper list only if that screen
+    // doesn't exist. On return, re-check shortly (the engine starts async). Never
+    // open the list by itself: not active → card status + "Open wallpaper list".
     fun toast(text: String) = Toast.makeText(context, text, Toast.LENGTH_LONG).show()
-    val chooser = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { }
-    fun openChooser() {
-        try {
-            chooser.launch(WallpaperApply.chooserIntent())
-            toast("Pick motionwall from the list to set it.")
-        } catch (_: ActivityNotFoundException) {
-            toast("This phone has no live wallpaper picker.")
-        }
-    }
-    var setterLaunchedAt by remember { mutableLongStateOf(0L) }
+    var notYet by remember { mutableStateOf(false) }
+    val flowRef = remember { arrayOfNulls<SetFlow>(1) } // launchers ↔ flow refer to each other
     val setter = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        when {
-            WallpaperApply.isActive(context) -> toast("Wallpaper set")
-            SystemClock.elapsedRealtime() - setterLaunchedAt < WallpaperApply.IGNORED_WITHIN_MS -> openChooser()
-            else -> Unit // the user looked and backed out: stay on Preview
-        }
+        flowRef[0]?.returned()
     }
+    val chooser = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        flowRef[0]?.returned()
+    }
+    fun tryLaunch(launch: () -> Unit): Boolean = try {
+        launch(); true
+    } catch (_: ActivityNotFoundException) {
+        false
+    }
+    val flow = remember {
+        SetFlow(
+            scheduler = HandlerScheduler(),
+            isActive = { WallpaperApply.isActive(context) },
+            openChange = { tryLaunch { setter.launch(WallpaperApply.changeIntent(context)) } },
+            openList = { tryLaunch { chooser.launch(WallpaperApply.chooserIntent()) } },
+            report = { o ->
+                when (o) {
+                    SetFlow.Outcome.Set -> { notYet = false; toast("Wallpaper set") }
+                    SetFlow.Outcome.ListOpened -> toast("Pick motionwall from the list to set it.")
+                    SetFlow.Outcome.NoPicker -> toast("This phone has no live wallpaper picker.")
+                    SetFlow.Outcome.NotYet -> notYet = true // status + "Open wallpaper list"; never auto-opened
+                }
+            },
+        ).also { flowRef[0] = it }
+    }
+    DisposableEffect(flow) { onDispose { flow.cancelChecks() } }
     fun setWallpaper(e: Edit) {
         store.save(e)
         current = e
@@ -150,12 +164,7 @@ fun MotionwallApp(
             SetAction.Saved -> toast("Wallpaper updated")
             SetAction.OpenSystem, SetAction.OpenSystemForLock -> {
                 if (settings.lockScreen) toast("Tap Set wallpaper, then choose \u201cHome and lock screen\u201d.")
-                try {
-                    setterLaunchedAt = SystemClock.elapsedRealtime()
-                    setter.launch(WallpaperApply.changeIntent(context))
-                } catch (_: ActivityNotFoundException) {
-                    openChooser()
-                }
+                flow.start()
             }
         }
     }
@@ -254,6 +263,7 @@ fun MotionwallApp(
                         onMenu = { drawerOpen = true },
                         onPick = { pick(fromPreview = false) },
                         onManage = { current?.let { screen = Screen.Preview(it) } },
+                        onOpenList = flow::openListByUser,
                         live = live,
                     )
                     Screen.HowItWorks -> HowItWorksScreen(onMenu = { drawerOpen = true })
@@ -288,6 +298,7 @@ fun MotionwallApp(
                             onChangeVideo = { pick(fromPreview = true) },
                             onEdit = { screen = Screen.Editor(s.edit, returnToPreview = true, fresh = false) },
                             onSetWallpaper = { setWallpaper(s.edit) },
+                            onOpenList = flow::openListByUser.takeIf { notYet },
                         )
                     }
                 }

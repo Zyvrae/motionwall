@@ -5,6 +5,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,6 +45,8 @@ fun PreviewScreen(
     onChangeVideo: () -> Unit,
     onEdit: () -> Unit,
     onSetWallpaper: () -> Unit,
+    /** Non-null after "Set as wallpaper" came back without motionwall active. */
+    onOpenList: (() -> Unit)? = null,
 ) {
     val motion = LocalMotion.current
     val player = rememberEditedPlayer(edit.parsedUri)
@@ -90,6 +94,18 @@ fun PreviewScreen(
                             Pill("Edit", PillStyle.Snow, { wake(); onEdit() }, Modifier.weight(0.6f))
                         }
                         Pill("Set as wallpaper", PillStyle.Primary, { wake(); onSetWallpaper() }, Modifier.fillMaxWidth())
+                        if (onOpenList != null) {
+                            BasicText(
+                                "Not set as your wallpaper yet \u00b7 Open wallpaper list",
+                                style = Type.label.copy(color = Snow, textDecoration = TextDecoration.Underline),
+                                modifier = Modifier
+                                    .align(Alignment.CenterHorizontally)
+                                    .clickable(onClickLabel = "Open the system live wallpaper list", role = Role.Button) {
+                                        wake(); onOpenList()
+                                    }
+                                    .padding(4.dp),
+                            )
+                        }
                     }
                 }
             }

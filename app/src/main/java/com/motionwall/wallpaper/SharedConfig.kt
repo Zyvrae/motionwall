@@ -124,15 +124,45 @@ object WallpaperStatus {
     /** Paused = hidden, inside the grace period before the full release. */
     enum class State { Live, Still, Paused, Released }
 
-    data class Status(val state: State, val reason: StillReason?, val userPaused: Boolean)
+    data class Status(
+        val state: State,
+        val reason: StillReason?,
+        val userPaused: Boolean,
+        /**
+         * A real (non-preview) engine is alive: motionwall IS the wallpaper. Ground
+         * truth from the engine itself, because some systems (HyperOS) don't report
+         * it through WallpaperManager.getWallpaperInfo().
+         */
+        val active: Boolean = false,
+        /** The wallpaper process that wrote this; a dead pid means the claim is stale. */
+        val pid: Int = 0,
+    )
 
-    fun encode(s: Status) = "${s.state.name} ${s.reason?.name ?: "-"} ${s.userPaused}"
+    fun encode(s: Status) = "${s.state.name} ${s.reason?.name ?: "-"} ${s.userPaused} ${s.active} ${s.pid}"
 
     fun decode(text: String?): Status? {
         val p = text?.trim()?.split(' ') ?: return null
         val state = State.entries.firstOrNull { it.name == p.getOrNull(0) } ?: return null
         val reason = StillReason.entries.firstOrNull { it.name == p.getOrNull(1) }
-        return Status(state, reason, p.getOrNull(2) == "true")
+        return Status(
+            state, reason, p.getOrNull(2) == "true",
+            active = p.getOrNull(3) == "true",
+            pid = p.getOrNull(4)?.toIntOrNull() ?: 0,
+        )
+    }
+
+    /**
+     * Is motionwall the wallpaper? The system says so, OR a non-preview engine
+     * says it's alive and its process still exists. Pure (tested).
+     */
+    fun isActive(systemSaysUs: Boolean, status: Status?, processAlive: (pid: Int) -> Boolean): Boolean =
+        systemSaysUs || (status != null && status.active && status.pid > 0 && processAlive(status.pid))
+
+    /** True if [pid] is a live process of ours named "<package>:wallpaper" (readable: same uid). */
+    fun wallpaperProcessAlive(context: Context, pid: Int): Boolean = try {
+        File("/proc/$pid/cmdline").readText().trimEnd('\u0000') == context.packageName + ":wallpaper"
+    } catch (_: Exception) {
+        false
     }
 
     fun write(context: Context, s: Status) {

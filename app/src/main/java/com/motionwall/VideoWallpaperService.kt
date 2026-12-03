@@ -79,6 +79,7 @@ class VideoWallpaperService : WallpaperService() {
         /** Why the last decision was "still" (null = live). */
         private var reason: StillReason? = null
         private var lastStatus: WallpaperStatus.Status? = null
+        private var destroyed = false
 
         private val controller = WallpaperController<Config, Resume>(
             config = {
@@ -114,6 +115,8 @@ class VideoWallpaperService : WallpaperService() {
         override fun onCreate(surfaceHolder: SurfaceHolder) {
             super.onCreate(surfaceHolder)
             setTouchEventsEnabled(true)
+            if (!isPreview) liveEngines++
+            publishStatus() // "a real engine is alive" = motionwall is the wallpaper
         }
 
         override fun onSurfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
@@ -140,6 +143,8 @@ class VideoWallpaperService : WallpaperService() {
 
         override fun onDestroy() {
             controller.destroy()
+            if (!isPreview) liveEngines--
+            destroyed = true
             publishStatus()
             super.onDestroy()
         }
@@ -176,6 +181,9 @@ class VideoWallpaperService : WallpaperService() {
             }
             val s = WallpaperStatus.Status(
                 state, if (state == WallpaperStatus.State.Still) reason else null, controller.userPaused,
+                // Another real engine (e.g. a separate lock-screen one) may still be alive.
+                active = !destroyed || liveEngines > 0,
+                pid = android.os.Process.myPid(),
             )
             if (s == lastStatus) return
             lastStatus = s
@@ -278,6 +286,8 @@ class VideoWallpaperService : WallpaperService() {
 
     private companion object {
         const val TAG = "motionwall"
+        /** Non-preview engines alive in this process (main thread only). */
+        var liveEngines = 0
         /** Behind/without a video: black, never a coloured flash. */
         const val BLACK = 0xFF000000.toInt()
     }
