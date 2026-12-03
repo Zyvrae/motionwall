@@ -55,6 +55,7 @@ private val Tips = listOf(
     "Very high resolution costs battery" to "4K plays at full quality but takes more power to decode than 1080p.",
     "Enable Autostart on HyperOS" to "Open Settings, then Apps, then Manage apps, then motionwall, and turn on Autostart so it keeps running.",
     "It rests when you can't see it" to "It pauses inside apps and stops completely when the screen is off.",
+    "Double-tap on HyperOS" to "HyperOS launchers can use double-tap to lock the screen. If you turn on Double-tap to pause, turn that launcher gesture off.",
 )
 
 private val Faq = listOf(

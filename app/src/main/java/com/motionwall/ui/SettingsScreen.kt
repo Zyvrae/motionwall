@@ -92,7 +92,11 @@ fun SettingsScreen(settings: AppSettings, onChange: (AppSettings) -> Unit, onMen
                     { onChange(settings.copy(loopWhole = it == 1)) },
                 )
                 HairlineDivider(Modifier.padding(top = 16.dp, bottom = 6.dp))
-                SettingRow("Double-tap to pause", "Double-tap the home screen to pause or play.") {
+                SettingRow(
+                    "Double-tap to pause",
+                    "Double-tap the home screen to pause or play. Some launchers (HyperOS) use double-tap " +
+                        "to lock the screen; turn one of them off if both happen.",
+                ) {
                     Toggle(settings.doubleTapToPause, { onChange(settings.copy(doubleTapToPause = it)) }, "Double-tap to pause")
                 }
             }
@@ -105,8 +109,14 @@ fun SettingsScreen(settings: AppSettings, onChange: (AppSettings) -> Unit, onMen
                     if (settings.lockScreen) 1 else 0,
                     { onChange(settings.copy(lockScreen = it == 1)) },
                 )
+                Spacer(Modifier.height(6.dp))
+                BasicText(
+                    if (settings.lockScreen) "Plays on the lock screen too, which uses a little more battery."
+                    else "On the lock screen it shows a still frame and doesn't decode.",
+                    style = Type.label.copy(color = Navy62),
+                )
                 HairlineDivider(Modifier.padding(top = 16.dp, bottom = 6.dp))
-                SettingRow("Pause on low battery", "Shows a still frame when battery saver is on.") {
+                SettingRow("Pause on low battery", "Shows a still frame when battery saver is on or the battery is at 15% or less.") {
                     Toggle(settings.pauseOnLowBattery, { onChange(settings.copy(pauseOnLowBattery = it)) }, "Pause on low battery")
                 }
             }

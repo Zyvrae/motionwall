@@ -7,7 +7,7 @@ enum class FitMode { Fill, FitBlur, Stretch }
 /**
  * App-wide settings (Settings page). Kept apart from [Edit]: an Edit is "this
  * video, framed like this"; these are "how motionwall presents any video".
- * The wallpaper service (Phase 2) reads both.
+ * The wallpaper service reads both.
  */
 data class AppSettings(
     // Fit & blur

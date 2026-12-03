@@ -8,7 +8,7 @@ import kotlin.math.min
 
 /**
  * The one place that turns an [Edit] into pixels. Pure math, no views or GL.
- * [GlVideoRenderer] uses [contentMatrix] for both the in-app preview and (Phase 2)
+ * [GlVideoRenderer] uses [contentMatrix] for both the in-app preview and
  * the wallpaper, so the wallpaper matches the preview exactly.
  *
  * zoom = 1 means "just covers the frame". Below 1 the video is smaller than the

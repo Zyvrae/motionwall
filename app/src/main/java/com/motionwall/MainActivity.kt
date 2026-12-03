@@ -21,11 +21,7 @@ class MainActivity : ComponentActivity() {
         volumeControlStream = android.media.AudioManager.STREAM_MUSIC
         setContent {
             MotionwallTheme {
-                MotionwallApp(
-                    // Next phase: VideoWallpaperService + ACTION_CHANGE_LIVE_WALLPAPER.
-                    // The edit is already saved by the time this is reachable.
-                    onSetWallpaper = { },
-                )
+                MotionwallApp()
             }
         }
     }

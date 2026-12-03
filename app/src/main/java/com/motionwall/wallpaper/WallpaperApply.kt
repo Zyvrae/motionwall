@@ -1,0 +1,30 @@
+package com.motionwall.wallpaper
+
+import android.app.WallpaperManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import com.motionwall.VideoWallpaperService
+
+/** Asking the system to use motionwall as the live wallpaper. */
+object WallpaperApply {
+    /** ACTION_CHANGE_LIVE_WALLPAPER returning faster than this without applying = the system ignored it. */
+    const val IGNORED_WITHIN_MS = 1500L
+
+    fun component(context: Context) = ComponentName(context, VideoWallpaperService::class.java)
+
+    /** Is motionwall the current (home) live wallpaper? */
+    fun isActive(context: Context): Boolean = try {
+        WallpaperManager.getInstance(context).wallpaperInfo?.component == component(context)
+    } catch (_: Exception) {
+        false
+    }
+
+    /** The system preview for motionwall, with its own "Set wallpaper" button. */
+    fun changeIntent(context: Context): Intent =
+        Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER)
+            .putExtra(WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT, component(context))
+
+    /** Fallback: the list of live wallpapers (the user picks motionwall). */
+    fun chooserIntent(): Intent = Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER)
+}

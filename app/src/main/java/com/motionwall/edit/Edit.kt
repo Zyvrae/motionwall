@@ -6,7 +6,7 @@ import android.net.Uri
 
 /**
  * A non-destructive edit: parameters applied at playback time, never baked
- * into a new file. The same values drive the in-app preview and (next phase)
+ * into a new file. The same values drive the in-app preview and
  * the WallpaperService, so what you see is what you get.
  *
  * Framing values are normalised to the crop frame, so they mean the same thing

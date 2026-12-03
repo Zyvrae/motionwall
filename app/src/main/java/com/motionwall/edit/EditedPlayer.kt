@@ -22,9 +22,20 @@ import android.view.TextureView
  *
  * Sound: the in-app editor and preview honour [Edit.muted]. With sound on, the
  * player is a normal media stream and holds transient audio focus while it
- * plays. (The live wallpaper itself is always silent; that's the service's job.)
+ * plays. With [audible] = false (the live wallpaper) it is always silent and
+ * never touches audio focus.
+ *
+ * Output: a TextureView ([attach], in-app) or a raw Surface the caller owns
+ * ([attachSurface], the wallpaper). A still frame ([setStill]) can stand in
+ * for the video; [setLive] false releases the decoder and shows the still.
  */
-class EditedPlayer(private val context: Context, val uri: Uri) : TextureView.SurfaceTextureListener {
+class EditedPlayer(
+    private val context: Context,
+    val uri: Uri,
+    private val audible: Boolean = true,
+    /** Renderer clear colour (ARGB); 0 = transparent for in-app use. */
+    private val clearColor: Int = 0,
+) : TextureView.SurfaceTextureListener {
 
     var onVideoSize: (w: Int, h: Int) -> Unit = { _, _ -> }
     var onDuration: (ms: Long) -> Unit = {}
@@ -45,6 +56,12 @@ class EditedPlayer(private val context: Context, val uri: Uri) : TextureView.Sur
     private var view: TextureView? = null
     private var renderer: GlVideoRenderer? = null
     private var outSurface: Surface? = null
+    /** Surface handed to us by [attachSurface]; the caller owns and frees it. */
+    private var borrowedOutput = false
+    /** The renderer's decoder input, kept so decoding can stop and restart. */
+    private var input: Surface? = null
+    private var live = true
+    private var still: android.graphics.Bitmap? = null
     private var outW = 0
     private var outH = 0
     private var mp: MediaPlayer? = null
@@ -149,7 +166,44 @@ class EditedPlayer(private val context: Context, val uri: Uri) : TextureView.Sur
         releasePipeline()
         view?.surfaceTextureListener = null
         view = null
+        still = null
     }
+
+    // --- Raw surface output (wallpaper) ----------------------------------------
+
+    /** Render into [surface] (w x h px). The caller keeps ownership of the surface. */
+    fun attachSurface(surface: Surface, width: Int, height: Int) {
+        if (renderer != null) return
+        borrowedOutput = true
+        openOutput(surface, width, height)
+    }
+
+    /** Output size changed (wallpaper surface). */
+    fun resize(width: Int, height: Int) {
+        outW = width
+        outH = height
+        pushFraming()
+    }
+
+    /** Still frame shown before the first decoded frame and whenever not live. */
+    fun setStill(bitmap: android.graphics.Bitmap?) {
+        still = bitmap
+        renderer?.setStill(bitmap)
+    }
+
+    /**
+     * Live = decode and show video. Not live = release the decoder entirely
+     * (no MediaPlayer, no codec memory) and show the still.
+     */
+    fun setLive(on: Boolean) {
+        if (live == on) return
+        live = on
+        renderer?.showLive(on)
+        if (on) input?.let(::startPlayer) else stopPlayer()
+    }
+
+    /** True while a MediaPlayer exists (for tests / diagnostics). */
+    val decoding: Boolean get() = mp != null
 
     // --- Internals -------------------------------------------------------------
 
@@ -167,7 +221,7 @@ class EditedPlayer(private val context: Context, val uri: Uri) : TextureView.Sur
      */
     private fun applyVolume() {
         val p = mp
-        val wantSound = p != null && prepared && !edit.muted && wantPlaying && !scrubbing
+        val wantSound = audible && p != null && prepared && !edit.muted && wantPlaying && !scrubbing
         if (wantSound && !hasFocus) {
             hasFocus = requestFocus()
             focusLost = !hasFocus
@@ -261,27 +315,44 @@ class EditedPlayer(private val context: Context, val uri: Uri) : TextureView.Sur
         }
     }
 
-    private fun releasePipeline() {
+    /** Release the decoder only; the renderer (and the still) stay. */
+    private fun stopPlayer() {
         main.removeCallbacks(loopTick)
         prepared = false
         if (hasFocus) { abandonFocus(); hasFocus = false }
+        val had = mp != null
         mp?.release(); mp = null
+        if (had) renderer?.clearLive()
+    }
+
+    private fun releasePipeline() {
+        stopPlayer()
+        input = null
         renderer?.release(); renderer = null
-        outSurface?.release(); outSurface = null
+        if (!borrowedOutput) outSurface?.release()
+        outSurface = null
+    }
+
+    private fun openOutput(out: Surface, width: Int, height: Int) {
+        outW = width
+        outH = height
+        outSurface = out
+        renderer = GlVideoRenderer(
+            output = out,
+            clearColor = clearColor,
+            onInputReady = { s -> input = s; if (live) startPlayer(s) },
+            onFirstFrame = { onFirstFrame() },
+        ).also {
+            it.showLive(live)
+            still?.let(it::setStill)
+        }
+        pushFraming()
     }
 
     override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
         if (renderer != null) return
-        outW = width
-        outH = height
-        val out = Surface(st).also { outSurface = it }
-        renderer = GlVideoRenderer(
-            output = out,
-            clearColor = 0,
-            onInputReady = ::startPlayer,
-            onFirstFrame = { onFirstFrame() },
-        )
-        pushFraming()
+        borrowedOutput = false
+        openOutput(Surface(st), width, height)
     }
 
     override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) {

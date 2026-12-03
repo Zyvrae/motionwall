@@ -27,7 +27,14 @@ import com.motionwall.edit.AppSettings
 import com.motionwall.edit.Edit
 import com.motionwall.edit.EditStore
 import com.motionwall.edit.SettingsStore
+import com.motionwall.edit.StillCache
+import com.motionwall.wallpaper.WallpaperApply
 import kotlinx.coroutines.delay
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.os.SystemClock
+import android.widget.Toast
+import androidx.compose.runtime.mutableLongStateOf
 
 /**
  * Navigation. Always connected, never a one-way door:
@@ -64,7 +71,7 @@ private fun Screen.dest(): Dest? = when (this) {
 }
 
 @Composable
-fun MotionwallApp(onSetWallpaper: (Edit) -> Unit) {
+fun MotionwallApp() {
     val context = LocalContext.current
     val store = remember { EditStore(context) }
     val settingsStore = remember { SettingsStore(context) }
@@ -90,6 +97,46 @@ fun MotionwallApp(onSetWallpaper: (Edit) -> Unit) {
         splash = SplashPhase.Fading          // stops blocking taps; cross-fade starts
         delay(SPLASH_FADE_MS + 100L)
         splash = SplashPhase.Gone            // removed, whether or not the fade ran
+    }
+
+    // ---- Set as wallpaper ------------------------------------------------------
+    // Active already → the running engine reloads the saved edit on its next
+    // visible; just confirm. Otherwise ask the system to preview motionwall
+    // (ACTION_CHANGE_LIVE_WALLPAPER). If that's missing, or the system ignores
+    // it (HyperOS can return at once without showing anything), fall back to the
+    // live-wallpaper list with a hint.
+    fun toast(text: String) = Toast.makeText(context, text, Toast.LENGTH_LONG).show()
+    val chooser = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { }
+    fun openChooser() {
+        try {
+            chooser.launch(WallpaperApply.chooserIntent())
+            toast("Pick motionwall from the list to set it.")
+        } catch (_: ActivityNotFoundException) {
+            toast("This phone has no live wallpaper picker.")
+        }
+    }
+    var setterLaunchedAt by remember { mutableLongStateOf(0L) }
+    val setter = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        when {
+            WallpaperApply.isActive(context) -> toast("Wallpaper set")
+            SystemClock.elapsedRealtime() - setterLaunchedAt < WallpaperApply.IGNORED_WITHIN_MS -> openChooser()
+            else -> Unit // the user looked and backed out: stay on Preview
+        }
+    }
+    fun setWallpaper(e: Edit) {
+        store.save(e)
+        current = e
+        warmStill(context, e)
+        if (WallpaperApply.isActive(context)) {
+            toast("Wallpaper updated")
+            return
+        }
+        try {
+            setterLaunchedAt = SystemClock.elapsedRealtime()
+            setter.launch(WallpaperApply.changeIntent(context))
+        } catch (_: ActivityNotFoundException) {
+            openChooser()
+        }
     }
 
     var pickFromPreview by remember { mutableStateOf(false) }
@@ -174,6 +221,7 @@ fun MotionwallApp(onSetWallpaper: (Edit) -> Unit) {
                             onBack = { discardEditor(s.returnToPreview) },
                             onDone = { e ->
                                 store.save(e)
+                                warmStill(context, e)
                                 current = e
                                 screen = Screen.Preview(e)
                             },
@@ -187,7 +235,7 @@ fun MotionwallApp(onSetWallpaper: (Edit) -> Unit) {
                             onBack = { screen = Screen.Landing },
                             onChangeVideo = { pick(fromPreview = true) },
                             onEdit = { screen = Screen.Editor(s.edit, returnToPreview = true, fresh = false) },
-                            onSetWallpaper = { onSetWallpaper(s.edit) },
+                            onSetWallpaper = { setWallpaper(s.edit) },
                         )
                     }
                 }
@@ -204,4 +252,10 @@ fun MotionwallApp(onSetWallpaper: (Edit) -> Unit) {
             if (splash != SplashPhase.Gone) Splash(splash)
         }
     }
+}
+
+/** Cache the wallpaper's still frame for [e] now, so the wallpaper never has to wait for it. */
+private fun warmStill(context: Context, e: Edit) {
+    val app = context.applicationContext
+    Thread({ StillCache.ensure(app, e) }, "motionwall-still").start()
 }

@@ -104,12 +104,12 @@ gesture mirrors on-screen back.
 - ✅ **v5 refinements:** right-side drawer, audible sound toggle, leaner Landing +
   Current-wallpaper card, ~12% smaller UI, glacier-tinted panels, contour motif,
   Stretch-to-fill, snap guides, feathered blur seam.
-- Settings that only the wallpaper service can honour are stored now and take
-  effect in Phase 2: double-tap to pause, home vs home+lock, pause on low battery.
-- ⬜ **Phase 2:** `VideoWallpaperService` (release-on-hidden) + `wallpaper.xml` +
-  manifest, wiring "Set as wallpaper" to the system chooser. Reuse
-  `GlVideoRenderer` with `SurfaceHolder.surface` and the same `Edit` + `Look`, so the
-  wallpaper matches the preview; read `AppSettings` for the Phase 2-only options.
+- ✅ **Phase 2 / v1.0.0:** `VideoWallpaperService` (release-on-hidden, still-frame
+  first, always muted) + `wallpaper.xml` + manifest; "Set as wallpaper" →
+  `ACTION_CHANGE_LIVE_WALLPAPER` (chooser fallback for HyperOS), or just save when
+  already active. Home-only / low-battery / double-tap honoured via `PlayPolicy`.
+  HyperOS launchers can use double-tap to lock the screen; documented in Settings and
+  How it works.
 
 ## Testing
 No emulator in the build container (no KVM). UI logic that doesn't need a GPU or
@@ -127,7 +127,15 @@ APK to test first, then the shrunk release.
   clamp, pinch, snapping).
 - `edit/GlVideoRenderer.kt` — EGL/GLES2: OES video at native res; edge-to-edge blurred fill
   (110% cover, 1/8 FBO, separable gaussian, vignette, rounded clip); feathered seam; wallpaper dim.
-- `edit/EditedPlayer.kt` — MediaPlayer → renderer; trim loop, speed, mute, scrubbing.
+- `edit/EditedPlayer.kt` — MediaPlayer → renderer; trim loop, speed, mute, scrubbing; can render
+  into a borrowed Surface (wallpaper), show a still, and go still/live (still = decoder released).
+- `edit/StillCache.kt` — first trimmed frame, one small JPEG per edit in cacheDir (no black flash).
+- `VideoWallpaperService.kt` — the live wallpaper engine; delegates lifecycle to `WallpaperController`.
+- `wallpaper/PlayPolicy.kt` — pure "live or still?" decision (lock, battery, saver, user pause).
+- `wallpaper/WallpaperController.kt` — pure engine lifecycle: open on visible+surface, release on
+  hidden/destroyed, rebuild on config change, double-tap toggle.
+- `wallpaper/WallpaperApply.kt` — is-active check + change/chooser intents.
+- `res/xml/wallpaper.xml` + `res/drawable/wallpaper_thumb.xml` — picker entry.
 - `ui/App.kt` — navigation (always starts at Landing), picker, back, drawer, splash.
 - `ui/Splash.kt` — wordmark + tagline overlay; timeline (900ms hold, cross-fade) runs in `App.kt`.
 - `ui/LandingScreen.kt` (+ Current wallpaper card), `ui/Drawer.kt`, `ui/PreviewScreen.kt`,
@@ -140,10 +148,12 @@ APK to test first, then the shrunk release.
   system splash uses `splash_blank` (plain glacier).
 - `src/test/.../SplashTest.kt` — Robolectric: splash reaches Landing with animator scale 0 and 1.
 - `src/test/.../FramingTest.kt` — snapping, stretch, edit encode/decode back-compat.
+- `src/test/.../PlayPolicyTest.kt`, `WallpaperControllerTest.kt` — play decision; lifecycle with a
+  fake session (no leaks, no double-create under flapping).
 
 ## Versioning & workflow
 - SemVer; `CHANGELOG.md` (Keep a Changelog). v0.5.0 = UI + editor + rendering
-  (pre-wallpaper). **v1.0.0 is reserved for "Set as wallpaper" working (Phase 2).**
+  (pre-wallpaper). **v1.0.0 = "Set as wallpaper" working (Phase 2).**
 - One feature branch → one PR → squash-merge into `main` → tag.
 
 ## Toolchain (differs from BUILD.md where AGP 9 requires it)

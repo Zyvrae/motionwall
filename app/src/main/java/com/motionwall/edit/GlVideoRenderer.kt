@@ -1,5 +1,6 @@
 package com.motionwall.edit
 
+import android.graphics.Bitmap
 import android.graphics.Matrix
 import android.graphics.RectF
 import android.graphics.SurfaceTexture
@@ -10,6 +11,7 @@ import android.opengl.EGLDisplay
 import android.opengl.EGLSurface
 import android.opengl.GLES11Ext
 import android.opengl.GLES20
+import android.opengl.GLUtils
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
@@ -40,8 +42,13 @@ import java.util.concurrent.atomic.AtomicBoolean
  *   Edges on (or past) the frame boundary stay crisp. The blurred fill is clipped
  *   to the frame's rounded corners ([update]'s frameRadius).
  * - [Look.wallpaperDim] darkens everything (wallpaper dimming setting).
+ * - A still [Bitmap] ([setStill]) can stand in for the video: it goes through
+ *   exactly the same framing, blur, feather and dim, so the wallpaper can show
+ *   the first trimmed frame instantly (no black flash) and switch to live video
+ *   seamlessly once the decoder delivers its first frame, or stay on the still
+ *   ([showLive] false) when it shouldn't decode at all.
  * - Output can be a TextureView's surface (app) or a wallpaper's SurfaceHolder
- *   surface (Phase 2). The same [Framing] math is used for both.
+ *   surface. The same [Framing] math is used for both.
  *
  * All GL work happens on a private thread. Public methods are main-thread safe.
  */
@@ -53,7 +60,7 @@ class GlVideoRenderer(
     private val onFirstFrame: () -> Unit,
 ) : SurfaceTexture.OnFrameAvailableListener {
 
-    private class State(
+    private data class State(
         val edit: Edit, val frame: RectF, val videoW: Int, val videoH: Int, val look: Look, val frameRadius: Float,
     )
 
@@ -64,6 +71,8 @@ class GlVideoRenderer(
 
     @Volatile private var state: State? = null
     @Volatile private var released = false
+    /** false = draw the still even if live frames exist. */
+    @Volatile private var live = true
 
     // GL-thread only.
     private var display: EGLDisplay = EGL14.EGL_NO_DISPLAY
@@ -77,6 +86,16 @@ class GlVideoRenderer(
     private val stMatrix = FloatArray(16)
     private var hasFrame = false
     private var firstFrameSent = false
+    // Still frame (GL_TEXTURE_2D), GL-thread only.
+    private var stillProgram = 0
+    private var stillTex = 0
+    private var stillW = 0
+    private var stillH = 0
+    // Source for the current draw: the live OES texture or the still.
+    private var srcProgram = 0
+    private var srcTarget = 0
+    private var srcTex = 0
+    private var srcTexM = IDENTITY
     private val fbo = IntArray(2)
     private val fboTex = IntArray(2)
     private var fboW = 0
@@ -95,6 +114,39 @@ class GlVideoRenderer(
     fun update(edit: Edit, frame: RectF, videoW: Int, videoH: Int, look: Look, frameRadius: Float = 0f) {
         state = State(edit, RectF(frame), videoW, videoH, look, frameRadius)
         requestRender()
+    }
+
+    /**
+     * The still stand-in (null clears it). Uploaded on the GL thread; the caller
+     * may drop its reference afterwards. Display-oriented, any size.
+     */
+    fun setStill(bitmap: Bitmap?) {
+        gl.post {
+            if (released || eglSurface == EGL14.EGL_NO_SURFACE) return@post
+            if (stillTex != 0) { GLES20.glDeleteTextures(1, intArrayOf(stillTex), 0); stillTex = 0 }
+            if (bitmap != null && !bitmap.isRecycled) {
+                val t = IntArray(1)
+                GLES20.glGenTextures(1, t, 0)
+                stillTex = t[0]
+                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, stillTex)
+                texParams(GLES20.GL_TEXTURE_2D)
+                GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0)
+                stillW = bitmap.width
+                stillH = bitmap.height
+            }
+            render()
+        }
+    }
+
+    /** Live video (once it has a frame) vs. the still. */
+    fun showLive(on: Boolean) {
+        live = on
+        requestRender()
+    }
+
+    /** The decoder went away: forget its last frame so the still shows until a new one arrives. */
+    fun clearLive() {
+        gl.post { hasFrame = false; render() }
     }
 
     /** Releases GL and the input surface. Blocks briefly so the output surface can be freed safely after. */
@@ -155,6 +207,7 @@ class GlVideoRenderer(
         EGL14.eglMakeCurrent(display, eglSurface, eglSurface, context)
 
         oesProgram = program(VS, FS_OES)
+        stillProgram = program(VS, FS_2D)
         blurProgram = program(VS, FS_BLUR)
 
         val t = IntArray(1)
@@ -177,8 +230,11 @@ class GlVideoRenderer(
         if (eglSurface != EGL14.EGL_NO_SURFACE) {
             EGL14.eglMakeCurrent(display, eglSurface, eglSurface, context)
             GLES20.glDeleteTextures(1, intArrayOf(oesTex), 0)
+            if (stillTex != 0) GLES20.glDeleteTextures(1, intArrayOf(stillTex), 0)
+            stillTex = 0
             deleteFbos()
             GLES20.glDeleteProgram(oesProgram)
+            GLES20.glDeleteProgram(stillProgram)
             GLES20.glDeleteProgram(blurProgram)
         }
         inputSurface?.release(); inputSurface = null
@@ -211,8 +267,21 @@ class GlVideoRenderer(
         )
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
 
-        val s = state
-        if (hasFrame && s != null && s.videoW > 0 && s.videoH > 0) {
+        val st = state
+        // Live frame when allowed and available, else the still (same framing), else just the clear colour.
+        val s: State? = when {
+            st == null -> null
+            live && hasFrame && st.videoW > 0 && st.videoH > 0 -> {
+                srcProgram = oesProgram; srcTarget = GLES11Ext.GL_TEXTURE_EXTERNAL_OES; srcTex = oesTex; srcTexM = stMatrix
+                st
+            }
+            stillTex != 0 -> {
+                srcProgram = stillProgram; srcTarget = GLES20.GL_TEXTURE_2D; srcTex = stillTex; srcTexM = FLIP_Y
+                st.copy(videoW = stillW, videoH = stillH)
+            }
+            else -> null
+        }
+        if (s != null) {
             val keep = 1f - s.look.wallpaperDim.coerceIn(0f, 0.9f)
             val m = Framing.contentMatrix(s.frame, s.videoW, s.videoH, s.edit)
             val gaps = Framing.leavesGaps(s.frame, s.videoW, s.videoH, s.edit)
@@ -231,7 +300,7 @@ class GlVideoRenderer(
         }
         EGL14.eglSwapBuffers(display, eglSurface)
 
-        if (hasFrame && s != null && !firstFrameSent) {
+        if (hasFrame && st != null && !firstFrameSent) {
             firstFrameSent = true
             main.post { if (!released) onFirstFrame() }
         }
@@ -275,17 +344,18 @@ class GlVideoRenderer(
         m.mapPoints(pts)
         val uv = floatArrayOf(0f, 1f, 0f, 0f, 1f, 1f, 1f, 0f)
         loadQuad(pts, uv, w, h)
-        GLES20.glUseProgram(oesProgram)
+        val prog = srcProgram
+        GLES20.glUseProgram(prog)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oesTex)
-        GLES20.glUniform1i(GLES20.glGetUniformLocation(oesProgram, "uTex"), 0)
-        GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(oesProgram, "uTexM"), 1, false, stMatrix, 0)
-        GLES20.glUniform1f(GLES20.glGetUniformLocation(oesProgram, "uDim"), dim)
+        GLES20.glBindTexture(srcTarget, srcTex)
+        GLES20.glUniform1i(GLES20.glGetUniformLocation(prog, "uTex"), 0)
+        GLES20.glUniformMatrix4fv(GLES20.glGetUniformLocation(prog, "uTexM"), 1, false, srcTexM, 0)
+        GLES20.glUniform1f(GLES20.glGetUniformLocation(prog, "uDim"), dim)
         val fe = feather ?: NO_FEATHER
-        GLES20.glUniform2f(GLES20.glGetUniformLocation(oesProgram, "uSize"), fe.w, fe.h)
-        GLES20.glUniform2f(GLES20.glGetUniformLocation(oesProgram, "uFeather"), fe.width, fe.radius)
-        GLES20.glUniform4fv(GLES20.glGetUniformLocation(oesProgram, "uEdges"), 1, fe.edges, 0)
-        drawQuad(oesProgram)
+        GLES20.glUniform2f(GLES20.glGetUniformLocation(prog, "uSize"), fe.w, fe.h)
+        GLES20.glUniform2f(GLES20.glGetUniformLocation(prog, "uFeather"), fe.width, fe.radius)
+        GLES20.glUniform4fv(GLES20.glGetUniformLocation(prog, "uEdges"), 1, fe.edges, 0)
+        drawQuad(prog)
     }
 
     private fun drawBlurredFill(s: State, outW: Int, outH: Int, keep: Float) {
@@ -436,6 +506,8 @@ class GlVideoRenderer(
 
     private companion object {
         val IDENTITY = FloatArray(16).also { android.opengl.Matrix.setIdentityM(it, 0) }
+        /** Bitmaps upload top row first (t = 0); our quads put the image top at v = 1. */
+        val FLIP_Y = floatArrayOf(1f, 0f, 0f, 0f, 0f, -1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 1f, 0f, 1f)
         val NO_FEATHER = Feather(1f, 1f, 1f, 0f, FloatArray(4))
 
         const val VS = """
@@ -479,6 +551,11 @@ class GlVideoRenderer(
                 gl_FragColor = vec4(c.rgb * uDim * a, a);
             }
         """
+
+        /** The video shader for a still bitmap: identical maths, plain 2D sampler. */
+        val FS_2D = FS_OES
+            .replace("#extension GL_OES_EGL_image_external : require", "")
+            .replace("samplerExternalOES", "sampler2D")
 
         // 9-tap gaussian using linear sampling (5 fetches). uStep = 0 → plain copy.
         // uVig > 0 darkens softly toward the edges (only on the final composite).
