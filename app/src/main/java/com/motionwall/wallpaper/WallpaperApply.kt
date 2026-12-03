@@ -4,6 +4,10 @@ import android.app.WallpaperManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
+import android.os.PowerManager
+import com.motionwall.edit.AppSettings
 import com.motionwall.VideoWallpaperService
 
 /** Asking the system to use motionwall as the live wallpaper. */
@@ -27,4 +31,27 @@ object WallpaperApply {
 
     /** Fallback: the list of live wallpapers (the user picks motionwall). */
     fun chooserIntent(): Intent = Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER)
+
+    /**
+     * The Current-wallpaper card's status line: why it's paused, or where it
+     * plays. Same [PlayPolicy] rules the wallpaper uses, read now (no receiver).
+     * Off the main thread is fine; it's a few system-service calls.
+     */
+    fun cardStatus(context: Context, settings: AppSettings, hasVideo: Boolean): String {
+        val battery = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val level = battery?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+        val scale = battery?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+        val plugged = (battery?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
+        val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+        val c = Conditions(
+            hasVideo = hasVideo,
+            keyguardLocked = false, // you're looking at the app: unlocked
+            playOnLockScreen = settings.lockScreen,
+            pauseOnLowBattery = settings.pauseOnLowBattery,
+            batteryLow = PlayPolicy.isBatteryLow(level, scale, plugged),
+            powerSave = power.isPowerSaveMode,
+            userPaused = settings.doubleTapToPause && WallpaperStatus.read(context)?.userPaused == true,
+        )
+        return PlayPolicy.cardStatus(c, isActive(context))
+    }
 }

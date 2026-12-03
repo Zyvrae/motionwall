@@ -32,9 +32,9 @@ fun fitDescription(m: FitMode) = when (m) {
 /** Max dim the sliders reach (60%): darker than that and the video disappears. */
 private const val MAX_DIM = 0.6f
 
-/** Settings: four groups of white cards on the field. Changes save immediately. */
+/** Settings: four groups of cards on the field, plus live Performance numbers. Changes save immediately. */
 @Composable
-fun SettingsScreen(settings: AppSettings, onChange: (AppSettings) -> Unit, onMenu: () -> Unit) {
+fun SettingsScreen(settings: AppSettings, onChange: (AppSettings) -> Unit, onMenu: () -> Unit, live: Live? = null) {
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.padding(horizontal = 8.dp)) { TopBar("Settings", onMenu = onMenu) }
         Column(
@@ -120,6 +120,10 @@ fun SettingsScreen(settings: AppSettings, onChange: (AppSettings) -> Unit, onMen
                     Toggle(settings.pauseOnLowBattery, { onChange(settings.copy(pauseOnLowBattery = it)) }, "Pause on low battery")
                 }
             }
+
+            // ---- Performance --------------------------------------------------
+            SectionTitle("Performance")
+            PerformanceCard(live?.ram)
             Spacer(Modifier.height(32.dp))
             Spacer(Modifier.navigationBarsPadding())
         }

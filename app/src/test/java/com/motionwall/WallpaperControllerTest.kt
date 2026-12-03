@@ -132,4 +132,36 @@ class WallpaperControllerTest {
         assertEquals(true, sessions[0].live)
         assertEquals(1, sessions.size)         // toggling never rebuilds
     }
+
+    @Test fun lostSurfaceRebuildsOncePerShowing() {
+        c.surfaceChanged(1080, 2400)
+        c.visibilityChanged(true)
+        assertTrue(c.sessionLost(sessions[0]))
+        assertEquals(2, sessions.size)
+        assertEquals(1, sessions[0].released)
+        assertEquals(true, sessions[1].live)
+        // Lost again in the same showing: released, not rebuilt (no loop).
+        assertFalse(c.sessionLost(sessions[1]))
+        assertEquals(2, sessions.size)
+        assertFalse(c.isOpen)
+        assertNoLeaks()
+        // Next showing gets a fresh session and a fresh rebuild allowance.
+        c.visibilityChanged(false)
+        c.visibilityChanged(true)
+        assertEquals(3, sessions.size)
+        assertTrue(c.sessionLost(sessions[2]))
+        assertEquals(4, sessions.size)
+        assertNoLeaks()
+    }
+
+    @Test fun staleLossReportIsIgnored() {
+        c.surfaceChanged(1080, 2400)
+        c.visibilityChanged(true)
+        val old = sessions[0]
+        c.visibilityChanged(false)
+        c.visibilityChanged(true)
+        assertFalse(c.sessionLost(old))        // that session is already gone
+        assertEquals(2, sessions.size)
+        assertTrue(c.isOpen)
+    }
 }

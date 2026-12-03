@@ -21,6 +21,9 @@ interface WallpaperSession {
  *   settings) is compared with the session's; if it changed, the session is
  *   rebuilt. No need to re-apply the wallpaper after editing.
  * - [doubleTap] toggles a user pause; [refresh] re-runs the decision (e.g. on unlock).
+ * - [sessionLost]: the session's output broke (EGL surface lost). Rebuilt once
+ *   per showing; a second loss in the same showing releases it until the next
+ *   visible or new surface, so a broken surface can't cause a rebuild loop.
  */
 class WallpaperController<K>(
     private val config: () -> K,
@@ -37,6 +40,7 @@ class WallpaperController<K>(
     private var destroyed = false
     private var session: WallpaperSession? = null
     private var sessionConfig: K? = null
+    private var rebuiltThisShowing = false
 
     fun surfaceChanged(w: Int, h: Int) {
         width = w
@@ -48,12 +52,26 @@ class WallpaperController<K>(
     fun surfaceDestroyed() {
         width = 0
         height = 0
+        rebuiltThisShowing = false
         close()
     }
 
     fun visibilityChanged(v: Boolean) {
         visible = v
-        if (v) sync() else close()
+        if (v) sync() else { rebuiltThisShowing = false; close() }
+    }
+
+    /**
+     * [from] can't render any more. Returns true if it was rebuilt; false if it
+     * was stale (already replaced) or this showing already used its rebuild.
+     */
+    fun sessionLost(from: WallpaperSession): Boolean {
+        if (session !== from) return false
+        close()
+        if (rebuiltThisShowing) return false
+        rebuiltThisShowing = true
+        sync()
+        return session != null
     }
 
     /** Toggle the user pause. Returns false (and does nothing) while not showing. */

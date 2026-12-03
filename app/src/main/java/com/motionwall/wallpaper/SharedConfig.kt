@@ -1,0 +1,153 @@
+package com.motionwall.wallpaper
+
+import android.content.Context
+import com.motionwall.edit.AppSettings
+import com.motionwall.edit.Edit
+import com.motionwall.edit.FitMode
+import java.io.File
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * The wallpaper runs in its own process (":wallpaper"), and SharedPreferences
+ * don't sync across processes. So the app publishes the saved [Edit] +
+ * [AppSettings] to one small file, written atomically (temp file + rename),
+ * and the wallpaper reads it fresh every time it becomes visible.
+ */
+object SharedConfig {
+    private const val FILE = "wallpaper.conf"
+    private const val VERSION = "motionwall-config 1"
+
+    data class Snapshot(val edit: Edit?, val settings: AppSettings)
+
+    // ---- Pure encoding (unit-tested) ------------------------------------------
+
+    fun encode(edit: Edit?, s: AppSettings): String = buildString {
+        appendLine(VERSION)
+        appendLine("fit=${s.fitMode.name}")
+        appendLine("blur=${s.blur}")
+        appendLine("bgDim=${s.backgroundDim}")
+        appendLine("wallDim=${s.wallpaperDim}")
+        appendLine("speed=${s.defaultSpeed}")
+        appendLine("loopWhole=${s.loopWhole}")
+        appendLine("doubleTap=${s.doubleTapToPause}")
+        appendLine("lock=${s.lockScreen}")
+        appendLine("lowBattery=${s.pauseOnLowBattery}")
+        // A URI can't hold a raw tab or newline, so the edit's lines fit on one.
+        if (edit != null) appendLine("edit=" + edit.encode().replace('\n', '\t'))
+    }
+
+    /** Unknown or missing keys fall back to defaults; garbage → defaults, no edit. */
+    fun decode(text: String?): Snapshot {
+        val d = AppSettings()
+        val lines = text?.lines().orEmpty()
+        if (lines.firstOrNull() != VERSION) return Snapshot(null, d)
+        val kv = lines.drop(1).mapNotNull { l ->
+            val i = l.indexOf('=')
+            if (i <= 0) null else l.substring(0, i) to l.substring(i + 1)
+        }.toMap()
+        fun f(k: String, def: Float) = kv[k]?.toFloatOrNull() ?: def
+        fun b(k: String, def: Boolean) = kv[k]?.toBooleanStrictOrNull() ?: def
+        val settings = AppSettings(
+            fitMode = FitMode.entries.firstOrNull { it.name == kv["fit"] } ?: d.fitMode,
+            blur = f("blur", d.blur),
+            backgroundDim = f("bgDim", d.backgroundDim),
+            wallpaperDim = f("wallDim", d.wallpaperDim),
+            defaultSpeed = f("speed", d.defaultSpeed),
+            loopWhole = b("loopWhole", d.loopWhole),
+            doubleTapToPause = b("doubleTap", d.doubleTapToPause),
+            lockScreen = b("lock", d.lockScreen),
+            pauseOnLowBattery = b("lowBattery", d.pauseOnLowBattery),
+        )
+        return Snapshot(Edit.decode(kv["edit"]?.replace('\t', '\n')), settings)
+    }
+
+    // ---- App side: publish ------------------------------------------------------
+
+    private val pending = AtomicReference<String?>(null)
+    private val writer by lazy {
+        Executors.newSingleThreadExecutor { r -> Thread(r, "motionwall-config").apply { isDaemon = true } }
+    }
+
+    /**
+     * Publish off the main thread. Rapid calls (a slider drag) coalesce: only
+     * the latest snapshot is written.
+     */
+    fun publish(context: Context, edit: Edit?, settings: AppSettings) {
+        val app = context.applicationContext
+        if (pending.getAndSet(encode(edit, settings)) != null) return // a write is already queued
+        writer.execute { pending.getAndSet(null)?.let { write(app, it) } }
+    }
+
+    /** Synchronous publish (first launch after an update, tests). */
+    fun publishNow(context: Context, edit: Edit?, settings: AppSettings) =
+        write(context.applicationContext, encode(edit, settings))
+
+    fun exists(context: Context) = file(context).exists()
+
+    private fun write(context: Context, text: String) {
+        val f = file(context)
+        val tmp = File(f.parentFile, "$FILE.${System.nanoTime()}.tmp")
+        try {
+            tmp.writeText(text)
+            if (!tmp.renameTo(f)) tmp.delete()
+        } catch (_: Exception) {
+            tmp.delete()
+        }
+    }
+
+    // ---- Wallpaper side: read ---------------------------------------------------
+
+    /** The published config; the edit only if its video is still readable by us. */
+    fun read(context: Context): Snapshot {
+        val snap = decode(try { file(context).readText() } catch (_: Exception) { null })
+        val e = snap.edit ?: return snap
+        val granted = try {
+            context.contentResolver.persistedUriPermissions.any { it.uri == e.parsedUri && it.isReadPermission }
+        } catch (_: Exception) {
+            false
+        }
+        return if (granted) snap else snap.copy(edit = null)
+    }
+
+    private fun file(context: Context) = File(context.applicationContext.filesDir, FILE)
+}
+
+/**
+ * What the wallpaper is doing, written by the wallpaper process whenever it
+ * changes (a few bytes, only on lifecycle events) and read by the app's
+ * Performance panel and Current-wallpaper card.
+ */
+object WallpaperStatus {
+    private const val FILE = "wallpaper.status"
+
+    enum class State { Live, Still, Released }
+
+    data class Status(val state: State, val reason: StillReason?, val userPaused: Boolean)
+
+    fun encode(s: Status) = "${s.state.name} ${s.reason?.name ?: "-"} ${s.userPaused}"
+
+    fun decode(text: String?): Status? {
+        val p = text?.trim()?.split(' ') ?: return null
+        val state = State.entries.firstOrNull { it.name == p.getOrNull(0) } ?: return null
+        val reason = StillReason.entries.firstOrNull { it.name == p.getOrNull(1) }
+        return Status(state, reason, p.getOrNull(2) == "true")
+    }
+
+    fun write(context: Context, s: Status) {
+        val f = File(context.filesDir, FILE)
+        val tmp = File(context.filesDir, "$FILE.tmp")
+        try {
+            tmp.writeText(encode(s))
+            if (!tmp.renameTo(f)) tmp.delete()
+        } catch (_: Exception) {
+            tmp.delete()
+        }
+    }
+
+    fun read(context: Context): Status? = try {
+        decode(File(context.filesDir, FILE).readText())
+    } catch (_: Exception) {
+        null
+    }
+}

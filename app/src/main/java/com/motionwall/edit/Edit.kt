@@ -3,6 +3,7 @@ package com.motionwall.edit
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import com.motionwall.wallpaper.SharedConfig
 
 /**
  * A non-destructive edit: parameters applied at playback time, never baked
@@ -78,7 +79,12 @@ class EditStore(context: Context) {
     fun save(edit: Edit) {
         prefs.edit().putString(KEY, edit.encode()).apply()
         pruneGrants(keep = edit.parsedUri)
+        // The wallpaper process can't see these prefs: hand it the new edit.
+        SharedConfig.publish(app, edit, SettingsStore(app).load())
     }
+
+    /** The saved edit as stored, without checking the read grant. */
+    fun saved(): Edit? = Edit.decode(prefs.getString(KEY, null))
 
     /** Hold a long-lived read grant on a freshly picked video. */
     fun hold(uri: Uri) {

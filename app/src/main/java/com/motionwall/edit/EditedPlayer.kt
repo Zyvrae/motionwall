@@ -11,8 +11,12 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
 import android.view.Surface
 import android.view.TextureView
+import com.motionwall.wallpaper.Backoff
+import com.motionwall.wallpaper.StallWatch
 
 /**
  * Plays an [Edit] live into a TextureView. MediaPlayer decodes at native
@@ -28,6 +32,16 @@ import android.view.TextureView
  * Output: a TextureView ([attach], in-app) or a raw Surface the caller owns
  * ([attachSurface], the wallpaper). A still frame ([setStill]) can stand in
  * for the video; [setLive] false releases the decoder and shows the still.
+ *
+ * Self-healing (all logged as "motionwall" warnings): a decoder error, a
+ * prepare that never completes (4 s) or a stall (playing, but no new frame for
+ * 3 s) releases the player and starts a fresh one from the trim start, with
+ * [Backoff] (300 ms, 1 s, 3 s; reset once a frame renders). If the renderer
+ * loses its output, [onRendererLost] fires so the owner can rebuild.
+ *
+ * Cheap: the trim loop is one timer per pass (armed only when trimmed), the
+ * watchdog ticks once a second only while frames are expected, and nothing
+ * runs at all while paused or showing the still.
  */
 class EditedPlayer(
     private val context: Context,
@@ -40,6 +54,8 @@ class EditedPlayer(
     var onVideoSize: (w: Int, h: Int) -> Unit = { _, _ -> }
     var onDuration: (ms: Long) -> Unit = {}
     var onFirstFrame: () -> Unit = {}
+    /** The renderer can't draw to its output any more (EGL surface gone). */
+    var onRendererLost: () -> Unit = {}
     /** Crop frame inside a (viewW x viewH) output; null = the whole output. */
     var frameFor: ((viewW: Int, viewH: Int) -> RectF)? = null
     /** Corner radius (px) of that frame; the blurred fill is clipped to it. */
@@ -68,6 +84,12 @@ class EditedPlayer(
     private var prepared = false
     private var wantPlaying = true
     private var scrubbing = false
+
+    // Recovery
+    private val backoff = Backoff()
+    private val stall = StallWatch(STALL_MS)
+    /** Renderer frame count when the current player started (a frame since → healthy). */
+    private var framesAtStart = 0L
 
     private val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private var hasFocus = false
@@ -122,6 +144,7 @@ class EditedPlayer(
             val pos = p.currentPosition
             if (pos < trimStart || pos > end()) seek(trimStart)
         }
+        armLoop()
     }
 
     /** Re-send framing to the renderer (after edit, size or frame changes). */
@@ -139,6 +162,8 @@ class EditedPlayer(
 
     fun pause() {
         wantPlaying = false
+        main.removeCallbacks(loopTick)
+        main.removeCallbacks(watchdog)
         if (prepared && mp?.isPlaying == true) mp?.pause()
         applyVolume()
     }
@@ -147,6 +172,8 @@ class EditedPlayer(
 
     fun beginScrub() {
         scrubbing = true
+        main.removeCallbacks(loopTick)
+        main.removeCallbacks(watchdog)
         if (prepared && mp?.isPlaying == true) mp?.pause()
         applyVolume()
     }
@@ -212,6 +239,8 @@ class EditedPlayer(
         p.start()
         applySpeed()
         applyVolume()
+        armLoop()
+        armWatchdog()
     }
 
     /**
@@ -256,6 +285,7 @@ class EditedPlayer(
         } catch (_: Exception) {
             // Some decoders reject certain speeds; keep playing at the old one.
         }
+        armLoop()
     }
 
     private fun seek(ms: Long) {
@@ -263,26 +293,89 @@ class EditedPlayer(
         if (Build.VERSION.SDK_INT >= 26) p.seekTo(ms, MediaPlayer.SEEK_CLOSEST) else p.seekTo(ms.toInt())
     }
 
-    /** Trim loop: MediaPlayer can only loop the whole file, so jump back ourselves. */
-    private val loopTick = object : Runnable {
-        override fun run() {
-            val p = mp
-            if (p != null && prepared && !scrubbing && p.isPlaying && trimmed() && p.currentPosition >= end() - 40) {
-                seek(trimStart)
-            }
-            main.postDelayed(this, 30)
+    /**
+     * Trim loop: MediaPlayer can only loop the whole file, so jump back
+     * ourselves. One timer per pass, due when playback reaches the trim end
+     * ((end − position) / speed), re-armed after every seek. Never armed when
+     * untrimmed (isLooping does it) or while paused.
+     */
+    private val loopTick = Runnable {
+        val p = mp
+        if (p != null && prepared && !scrubbing && trimmed() && p.isPlaying) {
+            if (p.currentPosition >= end() - LOOP_SLACK_MS) seek(trimStart) // seek-complete re-arms
+            else armLoop()
         }
+    }
+
+    private fun armLoop() {
+        main.removeCallbacks(loopTick)
+        val p = mp ?: return
+        if (!prepared || scrubbing || !trimmed() || !p.isPlaying) return
+        val left = (end() - p.currentPosition - LOOP_SLACK_MS / 2) / edit.speed.coerceAtLeast(0.1f)
+        main.postDelayed(loopTick, left.toLong().coerceAtLeast(MIN_TICK_MS))
+    }
+
+    /** Stall watchdog: a coarse 1 s tick, only while frames are expected. */
+    private val watchdog = object : Runnable {
+        override fun run() {
+            val p = mp ?: return
+            val frames = renderer?.frameCount ?: return
+            if (frames > framesAtStart) backoff.reset() // healthy since this player started
+            val expecting = prepared && wantPlaying && !scrubbing && live
+            if (stall.check(SystemClock.uptimeMillis(), frames, expecting)) {
+                fail("no new frame for ${STALL_MS / 1000} s (position ${p.currentPosition} ms)")
+                return
+            }
+            if (expecting) main.postDelayed(this, WATCHDOG_MS)
+        }
+    }
+
+    private fun armWatchdog() {
+        main.removeCallbacks(watchdog)
+        if (mp == null || !live) return
+        stall.reset(SystemClock.uptimeMillis())
+        main.postDelayed(watchdog, WATCHDOG_MS)
+    }
+
+    private val prepareTimeout = Runnable {
+        if (mp != null && !prepared) fail("not prepared within ${PREPARE_TIMEOUT_MS / 1000} s")
+    }
+
+    private val retry = Runnable {
+        if (live && mp == null) input?.let(::startPlayer)
+    }
+
+    /**
+     * Something went wrong with the current player: release it (keeping its
+     * last frame on screen) and, while live, start a new one after a backoff.
+     */
+    private fun fail(reason: String) {
+        Log.w(TAG, "decoder: $reason")
+        releasePlayer(clearFrame = false)
+        if (!live || input == null) return
+        val delay = backoff.next()
+        if (delay == null) {
+            Log.w(TAG, "decoder: giving up after ${backoff.attempts} attempts; showing the still frame")
+            renderer?.clearLive()
+            return
+        }
+        Log.w(TAG, "decoder: restarting from the trim start in $delay ms (attempt ${backoff.attempts})")
+        main.postDelayed(retry, delay)
     }
 
     private fun startPlayer(input: Surface) {
         if (mp != null) return
+        main.removeCallbacks(retry)
         val player = MediaPlayer()
         try {
             player.setDataSource(context, uri)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             player.release()
+            mp = null
+            fail("can't open the video (${e.javaClass.simpleName})")
             return
         }
+        framesAtStart = renderer?.frameCount ?: 0L
         mp = player.apply {
             // Explicit media stream, so "Sound on" plays through media volume.
             setAudioAttributes(MEDIA)
@@ -300,29 +393,48 @@ class EditedPlayer(
                 seek(trimStart)
                 if (wantPlaying && !scrubbing) play()
             }
+            setOnSeekCompleteListener { if (mp === it) armLoop() }
             setOnPreparedListener {
+                if (mp !== it) return@setOnPreparedListener
+                main.removeCallbacks(prepareTimeout)
                 prepared = true
                 durationMs = it.duration.toLong().coerceAtLeast(0L)
                 onDuration(durationMs)
                 it.isLooping = !trimmed()
                 if (trimStart > 0L) seek(trimStart)
                 if (wantPlaying && !scrubbing) play()
-                main.removeCallbacks(loopTick)
-                main.post(loopTick)
             }
-            setOnErrorListener { _, _, _ -> true }
-            prepareAsync()
+            // Never swallow an error silently: a frozen picture is the worst outcome.
+            setOnErrorListener { p, what, extra ->
+                main.post { if (mp === p) fail("error what=$what extra=$extra") }
+                true
+            }
         }
+        try {
+            player.prepareAsync()
+        } catch (e: Exception) {
+            fail("prepare failed (${e.javaClass.simpleName})")
+            return
+        }
+        main.postDelayed(prepareTimeout, PREPARE_TIMEOUT_MS)
     }
 
     /** Release the decoder only; the renderer (and the still) stay. */
     private fun stopPlayer() {
+        main.removeCallbacks(retry)
+        backoff.reset()
+        releasePlayer(clearFrame = true)
+    }
+
+    private fun releasePlayer(clearFrame: Boolean) {
         main.removeCallbacks(loopTick)
+        main.removeCallbacks(watchdog)
+        main.removeCallbacks(prepareTimeout)
         prepared = false
         if (hasFocus) { abandonFocus(); hasFocus = false }
         val had = mp != null
         mp?.release(); mp = null
-        if (had) renderer?.clearLive()
+        if (had && clearFrame) renderer?.clearLive()
     }
 
     private fun releasePipeline() {
@@ -342,6 +454,7 @@ class EditedPlayer(
             clearColor = clearColor,
             onInputReady = { s -> input = s; if (live) startPlayer(s) },
             onFirstFrame = { onFirstFrame() },
+            onLost = { onRendererLost() },
         ).also {
             it.showLive(live)
             still?.let(it::setStill)
@@ -369,6 +482,13 @@ class EditedPlayer(
     override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
 
     private companion object {
+        const val TAG = "motionwall"
+        const val PREPARE_TIMEOUT_MS = 4_000L
+        const val STALL_MS = 3_000L
+        const val WATCHDOG_MS = 1_000L
+        /** The loop jumps back once within this many ms of the trim end. */
+        const val LOOP_SLACK_MS = 40L
+        const val MIN_TICK_MS = 15L
         val MEDIA: AudioAttributes = AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_MEDIA)
             .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)

@@ -39,7 +39,7 @@ help page and a settings page.
   **fixed ~900ms timer** (coroutine `delay`, never an animation-completion callback,
   so it works with system animations off) it cross-fades to Landing. No morph;
   reduced-motion → instant.
-- **Landing:** scrollable; `☰` top-right opens the drawer **from the right** (Home /
+- **Landing:** scrollable (RAM pill under the Current-wallpaper card); `☰` top-right opens the drawer **from the right** (Home /
   My wallpaper / How it works / Settings / About); hero frame is **display-only**;
   "Choose a video" is the primary picker trigger; "Current wallpaper" preview card
   (thumbnail, name, status, Manage / Change). No How-it-works/Settings cards (v5).
@@ -50,7 +50,7 @@ help page and a settings page.
 - **Sound:** editor + preview honour `Edit.muted` (media stream, transient audio
   focus). The live wallpaper service is always muted.
 - **How it works:** full scrollable page — steps + tips + short FAQ.
-- **Settings:** four groups — Fit & blur (mode + blur-intensity + dim sliders),
+- **Settings:** four groups + Performance — Fit & blur (mode + blur-intensity + dim sliders),
   Wallpaper dimming, Playback (speed / loop whole-vs-trimmed / double-tap),
   Where it plays (home / home+lock / pause-on-low-battery).
 
@@ -84,6 +84,12 @@ wallpaper. No re-encode. Screen resolution is the only cap. 4K plays full-qualit
 ## Battery & RAM (the whole point)
 - `onVisibilityChanged(true)` → create + start. `onVisibilityChanged(false)` →
   **fully `release()`** the player.
+- The wallpaper service runs in `android:process=":wallpaper"`. It must NOT read
+  SharedPreferences: the app publishes `Edit` + `AppSettings` through
+  `wallpaper/SharedConfig` (atomic file write) and the engine reads it on every visible.
+  Its state goes back the same way (`WallpaperStatus`).
+- No polling: timers only while there's work (trim loop: one post per pass; watchdog:
+  1 s only while frames are expected; RAM ticker: 1 s only while Landing/Settings is resumed).
 - Idle (hidden) ~2–5MB. Decoding on-screen ~40–100MB is normal/unavoidable; the win
   is full release when hidden. No background work, services, or wake locks while
   hidden.
@@ -110,9 +116,17 @@ gesture mirrors on-screen back.
   already active. Home-only / low-battery / double-tap honoured via `PlayPolicy`.
   HyperOS launchers can use double-tap to lock the screen; documented in Settings and
   How it works.
+- ✅ **v1.0.0 hardening:** self-healing wallpaper (keyguard re-check 200/600/1200/2500 ms +
+  USER_PRESENT; decoder restart with 300 ms/1 s/3 s backoff on error, 4 s prepare timeout,
+  3 s stall watchdog; EGL surface retry 10×50 ms, lost surface → session rebuilt once), all
+  logged as `Log.w("motionwall", …)`. Wallpaper in its own `:wallpaper` process reading
+  `SharedConfig` (a file; prefs don't cross processes). Live RAM pill + Settings →
+  Performance (VmRSS from /proc, 1 s, only while visible). Card status says why it's still.
+  Trim loop is one timer per pass; still blur cached; no per-frame allocations.
 
 ## Testing
-No emulator in the build container (no KVM). UI logic that doesn't need a GPU or
+No emulator in the build container (no KVM). Wallpaper issues on a device:
+`adb logcat -s motionwall` shows every recovery step. UI logic that doesn't need a GPU or
 codec (e.g. the splash timeline) is covered by Robolectric JVM tests:
 `./gradlew testDebugUnitTest` (test-only deps, never in the APK).
 Device testing (gestures, portrait rotation through OpenGL, trim loop, blur fill,
@@ -134,7 +148,12 @@ APK to test first, then the shrunk release.
 - `wallpaper/PlayPolicy.kt` — pure "live or still?" decision (lock, battery, saver, user pause).
 - `wallpaper/WallpaperController.kt` — pure engine lifecycle: open on visible+surface, release on
   hidden/destroyed, rebuild on config change, double-tap toggle.
-- `wallpaper/WallpaperApply.kt` — is-active check + change/chooser intents.
+- `wallpaper/WallpaperApply.kt` — is-active check + change/chooser intents + card status line.
+- `wallpaper/SharedConfig.kt` — app → wallpaper config file (Edit + AppSettings), and
+  `WallpaperStatus` (wallpaper → app: Live / Still / Released, reason, user-paused).
+- `wallpaper/Recovery.kt` — pure `Backoff`, `StallWatch`, `KeyguardRecheck` + `Scheduler`.
+- `diag/Diagnostics.kt` — VmRSS from /proc/<pid>/status for app + wallpaper, heaps, avail RAM.
+- `ui/Performance.kt` — `rememberLive` (1 s ticker while resumed), `RamPill`, `PerformanceCard`.
 - `res/xml/wallpaper.xml` + `res/drawable/wallpaper_thumb.xml` — picker entry.
 - `ui/App.kt` — navigation (always starts at Landing), picker, back, drawer, splash.
 - `ui/Splash.kt` — wordmark + tagline overlay; timeline (900ms hold, cross-fade) runs in `App.kt`.
@@ -148,8 +167,10 @@ APK to test first, then the shrunk release.
   system splash uses `splash_blank` (plain glacier).
 - `src/test/.../SplashTest.kt` — Robolectric: splash reaches Landing with animator scale 0 and 1.
 - `src/test/.../FramingTest.kt` — snapping, stretch, edit encode/decode back-compat.
-- `src/test/.../PlayPolicyTest.kt`, `WallpaperControllerTest.kt` — play decision; lifecycle with a
-  fake session (no leaks, no double-create under flapping).
+- `src/test/.../PlayPolicyTest.kt`, `WallpaperControllerTest.kt` — play decision + card status;
+  lifecycle with a fake session (no leaks, no double-create under flapping, rebuild-once).
+- `src/test/.../RecoveryTest.kt` — backoff, stall watchdog, keyguard re-check (fake scheduler).
+- `src/test/.../SharedStateTest.kt` — config/status encoding, VmRSS parsing.
 
 ## Versioning & workflow
 - SemVer; `CHANGELOG.md` (Keep a Changelog). v0.5.0 = UI + editor + rendering

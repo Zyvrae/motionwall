@@ -64,6 +64,8 @@ fun LandingScreen(
     onMenu: () -> Unit,
     onPick: () -> Unit,
     onManage: () -> Unit,
+    /** Live RAM + card status (refreshed by the caller while Landing is on screen). */
+    live: Live? = null,
 ) {
     val scroll = rememberScrollState()
     Box(Modifier.fillMaxSize()) {
@@ -105,8 +107,10 @@ fun LandingScreen(
 
                     if (current != null) {
                         SectionTitle("Current wallpaper", Modifier.padding(top = 8.dp))
-                        CurrentWallpaperCard(current, screenAspect, onManage = onManage, onChange = onPick)
+                        CurrentWallpaperCard(current, screenAspect, live?.status, onManage = onManage, onChange = onPick)
                     }
+                    Spacer(Modifier.height(12.dp))
+                    RamPill(live?.ram)
                     Spacer(Modifier.height(28.dp))
                     Spacer(Modifier.navigationBarsPadding())
                 }
@@ -156,7 +160,14 @@ private fun LandingHeader(scrolled: Boolean, onMenu: () -> Unit) {
  * right. A true content surface, so it's one of the few white cards.
  */
 @Composable
-fun CurrentWallpaperCard(edit: Edit, screenAspect: Float, onManage: () -> Unit, onChange: () -> Unit) {
+fun CurrentWallpaperCard(
+    edit: Edit,
+    screenAspect: Float,
+    /** e.g. "Paused · battery saver"; null while it's being worked out. */
+    status: String?,
+    onManage: () -> Unit,
+    onChange: () -> Unit,
+) {
     val context = LocalContext.current
     val info by produceState<Pair<String, ImageBitmap?>>("Your video" to null, edit.uri, edit.trimStartMs) {
         value = withContext(Dispatchers.IO) { describe(context, edit.parsedUri, edit.trimStartMs) }
@@ -183,8 +194,12 @@ fun CurrentWallpaperCard(edit: Edit, screenAspect: Float, onManage: () -> Unit, 
                 Spacer(Modifier.height(4.dp))
                 BasicText(
                     summary(edit), style = Type.label.copy(color = Navy62),
-                    maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
+                if (status != null) {
+                    Spacer(Modifier.height(2.dp))
+                    BasicText(status, style = Type.label, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
                 Spacer(Modifier.weight(1f))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Pill("Manage", PillStyle.Primary, onManage, compact = true)

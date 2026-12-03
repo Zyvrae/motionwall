@@ -1,6 +1,7 @@
 package com.motionwall.edit
 
 import android.content.Context
+import com.motionwall.wallpaper.SharedConfig
 
 enum class FitMode { Fill, FitBlur, Stretch }
 
@@ -40,6 +41,7 @@ data class AppSettings(
 data class Look(val blur: Float = 0.6f, val backgroundDim: Float = 0.25f, val wallpaperDim: Float = 0f)
 
 class SettingsStore(context: Context) {
+    private val app = context.applicationContext
     private val prefs = context.applicationContext.getSharedPreferences("motionwall.settings", Context.MODE_PRIVATE)
 
     fun load(): AppSettings {
@@ -69,5 +71,7 @@ class SettingsStore(context: Context) {
             .putBoolean("lock", s.lockScreen)
             .putBoolean("lowBattery", s.pauseOnLowBattery)
             .apply()
+        // Coalesced off-thread write, so a slider drag stays cheap.
+        SharedConfig.publish(app, EditStore(app).saved(), s)
     }
 }

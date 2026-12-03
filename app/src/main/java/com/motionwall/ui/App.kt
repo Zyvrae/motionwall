@@ -86,6 +86,12 @@ fun MotionwallApp() {
     var current by remember { mutableStateOf(store.load()) }
     var settings by remember { mutableStateOf(settingsStore.load()) }
     var drawerOpen by remember { mutableStateOf(false) }
+    // RAM + card status, ticking once a second only while Landing or Settings is showing.
+    val live = rememberLive(
+        enabled = screen == Screen.Landing || screen == Screen.Settings,
+        settings = settings,
+        hasVideo = current != null,
+    )
 
     // Splash timeline: FIXED TIME on plain coroutine delays (main-thread message
     // queue), never tied to an animation finishing. It always advances, with
@@ -207,9 +213,10 @@ fun MotionwallApp() {
                         onMenu = { drawerOpen = true },
                         onPick = { pick(fromPreview = false) },
                         onManage = { current?.let { screen = Screen.Preview(it) } },
+                        live = live,
                     )
                     Screen.HowItWorks -> HowItWorksScreen(onMenu = { drawerOpen = true })
-                    Screen.Settings -> SettingsScreen(settings, ::updateSettings, onMenu = { drawerOpen = true })
+                    Screen.Settings -> SettingsScreen(settings, ::updateSettings, onMenu = { drawerOpen = true }, live = live)
                     Screen.About -> AboutScreen(onMenu = { drawerOpen = true })
                     is Screen.Editor -> Box(Modifier.navigationBarsPadding()) {
                         EditorScreen(
