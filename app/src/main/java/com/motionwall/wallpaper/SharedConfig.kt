@@ -33,7 +33,6 @@ object SharedConfig {
         appendLine("doubleTap=${s.doubleTapToPause}")
         appendLine("lock=${s.lockScreen}")
         appendLine("lowBattery=${s.pauseOnLowBattery}")
-        appendLine("lockCustom=${s.lockImageCustom}")
         // A URI can't hold a raw tab or newline, so the edit's lines fit on one.
         if (edit != null) appendLine("edit=" + edit.encode().replace('\n', '\t'))
     }
@@ -59,7 +58,6 @@ object SharedConfig {
             doubleTapToPause = b("doubleTap", d.doubleTapToPause),
             lockScreen = b("lock", d.lockScreen),
             pauseOnLowBattery = b("lowBattery", d.pauseOnLowBattery),
-            lockImageCustom = b("lockCustom", d.lockImageCustom),
         )
         return Snapshot(Edit.decode(kv["edit"]?.replace('\t', '\n')), settings)
     }

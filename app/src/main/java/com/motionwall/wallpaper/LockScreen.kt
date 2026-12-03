@@ -19,34 +19,33 @@ import android.view.WindowManager
 import com.motionwall.edit.AppSettings
 import com.motionwall.edit.Edit
 import com.motionwall.edit.GlVideoRenderer
-import java.util.concurrent.Executors
 
 /**
- * "Where it plays", made real with the system's own lock-screen wallpaper:
+ * The ONLY way motionwall writes to the lock screen, and only when the user asks.
  *
- * - Home only: the lock screen gets a STATIC image (WallpaperManager.setBitmap
- *   with FLAG_LOCK), so the live engine is simply never shown there. By default
- *   that image is a full-resolution frame of the video, framed exactly like the
- *   wallpaper (same Edit + Look, blur fill, dim) by the same GL renderer; or a
- *   picture the user chose, centre-cropped to the screen.
- * - Home and lock: the separate lock image is cleared so the lock screen
- *   follows the home screen (motionwall). If the system still doesn't show
- *   motionwall there, the app opens the system picker with a hint.
- *
- * App process only. Everything here blocks: run it on [worker].
+ * Nothing here runs on its own: not on app open, not on an edit or a settings
+ * change, never with "Where it plays" = Home screen. Each call is one explicit,
+ * confirmed tap in Settings. The app reaches it only through [LockScreenWriter],
+ * so a test can prove the default path never touches it.
+ */
+interface LockScreenWriter {
+    /** Put a full-resolution frame of [edit], framed like the wallpaper, on the lock screen. */
+    fun putVideoStill(edit: Edit, settings: AppSettings, done: (Boolean) -> Unit)
+    /** Put the user's picture on the lock screen, centre-cropped to the screen. */
+    fun putPicture(uri: Uri, done: (Boolean) -> Unit)
+}
+
+/**
+ * Lock-screen helpers (app process only). Reading ([showsMotionwall]) is free to
+ * use anywhere; writing is only [Writer], i.e. an explicit user action.
  */
 object LockScreen {
     private const val TAG = "motionwall"
-    private const val PREFS = "motionwall.lock"
-    private const val KEY_APPLIED = "applied"
-
-    /** One background thread: lock-image renders never overlap. */
-    val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "motionwall-lock").apply { isDaemon = true } }
 
     /**
-     * Is motionwall showing on the lock screen? API 34+ asks the system directly;
+     * Does the lock screen show motionwall? API 34+ asks the system directly;
      * before that, the lock screen follows the home screen exactly when it has no
-     * wallpaper of its own (getWallpaperId(FLAG_LOCK) < 0).
+     * wallpaper of its own (getWallpaperId(FLAG_LOCK) < 0). Read-only.
      */
     fun showsMotionwall(context: Context): Boolean {
         val wm = WallpaperManager.getInstance(context)
@@ -59,41 +58,30 @@ object LockScreen {
         }
     }
 
-    /**
-     * Keep the lock screen in step with Settings, quietly (no UI). Only while
-     * motionwall is the wallpaper. Home only (video frame) → re-render it when the
-     * edit or look changed (no-op otherwise). Home and lock → drop the image only
-     * if WE put it there; a lock wallpaper the user set elsewhere is left alone.
-     */
-    fun sync(context: Context, edit: Edit?, settings: AppSettings) {
-        if (!WallpaperApply.isActive(context)) return
-        if (settings.lockScreen) {
-            if (prefs(context).contains(KEY_APPLIED)) followHome(context)
-        } else if (!settings.lockImageCustom && edit != null) {
-            applyVideoFrame(context, edit, settings)
+    /** The real implementation: blocking work on one short-lived background thread per tap; [done] on the main thread. */
+    class Writer(context: Context) : LockScreenWriter {
+        private val app = context.applicationContext
+        private val main = android.os.Handler(android.os.Looper.getMainLooper())
+
+        override fun putVideoStill(edit: Edit, settings: AppSettings, done: (Boolean) -> Unit) =
+            run(done) { applyVideoFrame(app, edit, settings) }
+
+        override fun putPicture(uri: Uri, done: (Boolean) -> Unit) =
+            run(done) { applyPicture(app, uri) }
+
+        private fun run(done: (Boolean) -> Unit, work: () -> Boolean) {
+            Thread({
+                val ok = try { work() } catch (e: Exception) {
+                    Log.w(TAG, "lock screen: ${e.javaClass.simpleName}"); false
+                }
+                main.post { done(ok) }
+            }, "motionwall-lock").start()
         }
     }
 
-    /** Home and lock: drop our static lock image so the lock screen follows home. True if it now shows motionwall. */
-    fun followHome(context: Context): Boolean {
-        try {
-            WallpaperManager.getInstance(context).clear(WallpaperManager.FLAG_LOCK)
-        } catch (e: Exception) {
-            Log.w(TAG, "lock screen: couldn't clear the lock image (${e.javaClass.simpleName})")
-        }
-        prefs(context).edit().remove(KEY_APPLIED).apply()
-        return showsMotionwall(context)
-    }
-
-    /**
-     * Home only, default image: a framed frame of the video on the lock screen.
-     * Skips the work if this exact picture is already there (unless [force]).
-     */
-    fun applyVideoFrame(context: Context, edit: Edit, settings: AppSettings, force: Boolean = false): Boolean {
+    private fun applyVideoFrame(context: Context, edit: Edit, settings: AppSettings): Boolean {
         val (w, h) = screenSize(context)
         val look = settings.look(includeWallpaperDim = true)
-        val key = "${edit.encode().hashCode()}:${look.hashCode()}:${w}x$h"
-        if (!force && prefs(context).getString(KEY_APPLIED, null) == key) return true
         val frame = videoFrame(context, edit, maxOf(w, h)) ?: return false
         val framed = renderFramed(edit, look, frame, w, h) ?: centreCrop(frame, w, h).also {
             Log.w(TAG, "lock screen: GL render failed; using a plain centre crop")
@@ -101,19 +89,16 @@ object LockScreen {
         if (framed !== frame) frame.recycle()
         val ok = setLock(context, framed)
         framed.recycle()
-        if (ok) prefs(context).edit().putString(KEY_APPLIED, key).apply()
         return ok
     }
 
-    /** Home only, the user's own picture: centre-cropped to the screen. */
-    fun applyPicture(context: Context, uri: Uri): Boolean {
+    private fun applyPicture(context: Context, uri: Uri): Boolean {
         val (w, h) = screenSize(context)
         val src = decodeSampled(context, uri, w, h) ?: return false
         val out = centreCrop(src, w, h)
         if (out !== src) src.recycle()
         val ok = setLock(context, out)
         out.recycle()
-        if (ok) prefs(context).edit().putString(KEY_APPLIED, "custom").apply()
         return ok
     }
 
@@ -125,7 +110,7 @@ object LockScreen {
     }
 
     /** The real screen size in portrait (what the lock screen fills). */
-    fun screenSize(context: Context): Pair<Int, Int> {
+    private fun screenSize(context: Context): Pair<Int, Int> {
         val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
         val (a, b) = if (Build.VERSION.SDK_INT >= 30) {
             val r = wm.maximumWindowMetrics.bounds
@@ -217,8 +202,6 @@ object LockScreen {
         Log.w(TAG, "lock screen: couldn't read the picture (${e.javaClass.simpleName})")
         null
     }
-
-    private fun prefs(context: Context) = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     private const val BLACK = 0xFF000000.toInt()
 }

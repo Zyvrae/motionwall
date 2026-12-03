@@ -18,8 +18,7 @@ class SharedStateTest {
         val e = Edit("content://media/external/video/42", zoom = 0.8f, offsetX = 0.1f, rotation = 90,
             trimStartMs = 1200, trimEndMs = 9400, speed = 0.75f, muted = false, stretch = true)
         val s = AppSettings(fitMode = FitMode.Stretch, blur = 0.3f, backgroundDim = 0.1f, wallpaperDim = 0.2f,
-            defaultSpeed = 1.5f, loopWhole = true, doubleTapToPause = true, lockScreen = true, pauseOnLowBattery = false,
-            lockImageCustom = true)
+            defaultSpeed = 1.5f, loopWhole = true, doubleTapToPause = true, lockScreen = true, pauseOnLowBattery = false)
         assertEquals(SharedConfig.Snapshot(e, s), SharedConfig.decode(SharedConfig.encode(e, s)))
         assertEquals(SharedConfig.Snapshot(null, s), SharedConfig.decode(SharedConfig.encode(null, s)))
     }

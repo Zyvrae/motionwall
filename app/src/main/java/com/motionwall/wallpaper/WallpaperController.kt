@@ -136,6 +136,9 @@ class WallpaperController<K, R>(
         if (session != null && now != sessionConfig) close() // edited since: rebuild
         if (session == null) {
             val r = if (resumeConfig == now) resume else null
+            // Handed over (or stale): don't keep the frame alive alongside the new session.
+            resume = null
+            resumeConfig = null
             session = open(now, width, height, r).also { it.setShown(true) }
             sessionConfig = now
         }

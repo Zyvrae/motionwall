@@ -54,4 +54,17 @@ class RecoveryTest {
         assertFalse(w.check(13_000, frames = 5, expecting = true))
         assertTrue(w.check(14_000, frames = 5, expecting = true))
     }
+
+    @Test fun clockMovingWithoutNewFramesIsNotAStall() {
+        // The player passes frames + position: a variable-frame-rate clip can go seconds
+        // without a new frame while its clock keeps moving.
+        val w = StallWatch(3_000)
+        w.reset(0)
+        val frames = 120L
+        for (t in 1..10) assertFalse(w.check(t * 1_000L, frames + t * 1_000L, expecting = true))
+        // Clock and frames both frozen from 10 s on: that IS a stall, 3 s later.
+        val frozen = frames + 10_000L
+        assertFalse(w.check(12_000, frozen, expecting = true))
+        assertTrue(w.check(13_000, frozen, expecting = true))
+    }
 }

@@ -84,29 +84,44 @@ Decode/render at the video's **native resolution**. No downscaling in preview or
 wallpaper. No re-encode. Screen resolution is the only cap. 4K plays full-quality
 (more battery).
 
+## Priorities (current)
+The **home screen must be flawless**: no lag, glitch, flash, freeze or stall. The lock
+screen is best-effort. Keep it simple: prefer removing code to adding it. Release APK up to
+2 MB is fine.
+
 ## Battery & RAM (the whole point)
 - "Always release", invisibly (`WallpaperController`, all on the engine's main thread):
   - Hidden → **pause at once**; **fully release** player + GL/EGL `GRACE_MS` (1.5 s) later.
     Shown again inside that window → just resume (no rebuild). Surface destroyed / engine
     destroyed → release at once.
-  - Before releasing: keep the last frame (`snapshot()`: glReadPixels, half-res RGB_565, in
-    memory) + the position. Next show: draw that frame full-screen, start ExoPlayer at the
-    position (`SeekParameters.CLOSEST_SYNC`), cross-fade to live on the first decoded frame.
+  - Before releasing: keep the last frame (`snapshot()`: glReadPixels, half-res ARGB kept
+    bottom-up as read, ~2.6 MB, in memory) + the position. Next show: draw that frame
+    full-screen, start ExoPlayer at EXACTLY the position (no key-frame snapping: the frame
+    covers the catch-up), cross-fade to live on the first decoded frame. The controller
+    drops its reference once handed over.
     The `StillCache` first-trim still is only for a true cold start (or a changed edit).
   - **Never present a frame without content**: no `eglSwapBuffers` until a still, resume
     frame or video frame is there. Wallpaper clear colour is **black**, never glacier.
   - All GL for every renderer runs on **one** shared thread (`edit/GlThread`), FIFO, with
     `makeCurrent()` before any GL — overlapping sessions are impossible.
-  - API 30+: `Surface.setFrameRate(videoFps × speed, FIXED_SOURCE)` on the wallpaper surface
+  - Frame pacing: each video frame is presented with `eglPresentationTimeANDROID(frame
+    timestamp)` (= ExoPlayer's vsync-aligned release time). API 30+:
+    `Surface.setFrameRate(videoFps × speed, FIXED_SOURCE)` on the wallpaper surface
     (ExoPlayer's own frame-rate strategy is OFF). Render only on new frames; no per-frame
     allocations.
+  - ExoPlayer for local files: `DefaultLoadControl` 2–4 s / ≤16 MB (not the streaming
+    defaults). The wallpaper's player has NO audio renderer; in-app, muted = audio track off.
+  - Stall watchdog progress = frames + playback position (VFR clips can go seconds without
+    a frame).
 - **Where it plays** is NOT decided by the engine (no keyguard logic anywhere): it plays
-  wherever the system shows it. Home only = a static lock image via
-  `WallpaperManager.setBitmap(…, FLAG_LOCK)` (`wallpaper/LockScreen`): by default a
-  screen-size frame rendered through the same renderer (same Edit + Look), or the user's
-  photo (centre-cropped). Home + lock = clear that image (only if we set it, except on an
-  explicit toggle); if the lock screen still isn't us (`getWallpaperInfo(FLAG_LOCK)`, API
-  34+) open the system screen with a hint.
+  wherever the system shows it. **Lock screen = opt-in only, never automatic.**
+  - Home screen (default) NEVER touches the lock screen: no setBitmap, no clear, no work
+    on app open or on edit/settings changes (`LockScreenRuleTest` enforces it).
+  - Home and lock: "Set as wallpaper" opens the system screen with a hint to choose "Home
+    and lock screen" (`PlayPolicy.setAction`; the lock check is read-only).
+  - The ONLY lock-screen writes are two explicit, confirmed Settings taps through
+    `LockScreenWriter`: "Put a still of this video on the lock screen" (screen-size frame
+    rendered by the same renderer) and "Choose lock screen image" (photo, centre-cropped).
 - The wallpaper service runs in `android:process=":wallpaper"`. It must NOT read
   SharedPreferences: the app publishes `Edit` + `AppSettings` through
   `wallpaper/SharedConfig` (atomic file write) and the engine reads it on every visible.
@@ -115,7 +130,8 @@ wallpaper. No re-encode. Screen resolution is the only cap. 4K plays full-qualit
   1 s only while frames are expected; RAM ticker: 1 s only while Landing/Settings is resumed).
 - RAM shown to the user is motionwall's own: app + wallpaper process, PSS from
   `/proc/<pid>/smaps_rollup` (VmRSS fallback), headline + breakdown; device RAM small.
-- Idle (hidden, after the grace period) ~2–5MB. Decoding on-screen ~40–100MB is normal/unavoidable; the win
+- Hidden, after the grace period: decoder, GL/EGL and buffers gone; the process is at its idle
+  baseline plus the ~2.6 MB resume frame. Decoding on-screen ~40–100MB (1080p–4K) is normal; the win
   is full release when hidden. No background work, services, or wake locks while
   hidden.
 
@@ -152,9 +168,11 @@ gesture mirrors on-screen back.
   rapid on/off, choppy, stuck lock screen): Media3 ExoPlayer (clipping + repeat-one, audio
   track disabled when muted); 1.5 s grace release with resume frame + position and
   cross-fade; no empty presents, black clear; one shared GL thread; `setFrameRate` on API 30+;
-  keyguard logic removed — home-only = static lock image (video frame or chosen photo),
-  home + lock = follow home / system chooser hint; RAM headline = motionwall total (PSS).
-  Release APK ~1.5MB.
+  keyguard logic removed; RAM headline = motionwall total (PSS). Release APK ~1.5MB.
+- ✅ **Home-screen hardening + opt-in lock screen:** frame pacing via presentation timestamps;
+  exact resume seek; local-file buffers; no audio renderer in the wallpaper; VFR-safe stall
+  watchdog; full-precision resume frame. Lock screen never touched automatically (auto
+  sync removed); two explicit, confirmed actions only. Release APK ~1.55MB.
 
 ## Testing
 No emulator in the build container (no KVM). Wallpaper issues on a device:
@@ -185,8 +203,8 @@ APK to test first, then the shrunk release.
   rule) + card status from `Placement` (home only / home + lock / lock not us).
 - `wallpaper/WallpaperController.kt` — pure engine lifecycle: open on visible+surface, pause on
   hidden + release after the grace period, resume hand-off, rebuild on config change, double-tap.
-- `wallpaper/LockScreen.kt` — home-only lock image (framed video frame or chosen photo),
-  home + lock (clear / is-it-us check); runs on its own single worker thread.
+- `wallpaper/LockScreen.kt` — `LockScreenWriter` (the only lock-screen writes: explicit, confirmed
+  "still of this video" / "chosen photo") + read-only `showsMotionwall`.
 - `wallpaper/WallpaperApply.kt` — is-active check + change/chooser intents + card status line.
 - `wallpaper/SharedConfig.kt` — app → wallpaper config file (Edit + AppSettings), and
   `WallpaperStatus` (wallpaper → app: Live / Still / Paused / Released, reason, user-paused).
@@ -212,6 +230,8 @@ APK to test first, then the shrunk release.
   hand-off, show/hide storm, no leaks/double-create, rebuild-once). `ClipTest` — clip/resume math.
 - `src/test/.../RecoveryTest.kt` — backoff, stall watchdog.
 - `src/test/.../SharedStateTest.kt` — config/status encoding, PSS/VmRSS parsing, motionwall total.
+- `src/test/.../LockScreenRuleTest.kt` — Robolectric: motionwall active + Home screen → app open and
+  settings changes never write the lock screen; only the confirmed action does (fake writer).
 
 ## Versioning & workflow
 - SemVer; `CHANGELOG.md` (Keep a Changelog). v0.5.0 = UI + editor + rendering

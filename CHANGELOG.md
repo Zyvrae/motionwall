@@ -15,23 +15,26 @@ Keep a Changelog; this project follows Semantic Versioning.
 - Still frame: the first trimmed frame is cached once per edit and drawn instantly
   through the same pipeline on a cold start, then cross-faded to live video
 - Seamless resume: before the wallpaper lets go of its player it keeps the last frame
-  (half size, RGB_565, ~1–2 MB in memory) and the position; the next time it's shown it
-  draws that frame at once, starts the decoder at the same spot (fast key-frame seek) and
-  cross-fades to it
-- Where it plays, done with the system's own lock-screen wallpaper (`SET_WALLPAPER`):
-  - Home screen (default): the lock screen gets a still image via
-    `WallpaperManager.setBitmap(…, FLAG_LOCK)`: a full-resolution frame of the video,
-    framed exactly like the wallpaper by the same renderer (blur fill and dim included),
-    re-rendered when the edit or look changes. Settings → "Choose lock screen image"
-    uses a photo instead (centre-cropped to the screen)
-  - Home and lock: the still image is removed so the lock screen follows home; if the
-    system still shows something else there (checked with `getWallpaperInfo(FLAG_LOCK)`
-    on Android 14+), the system wallpaper screen opens with a hint to pick "Home and
-    lock screen"
+  (half size, ~2.6 MB in memory, kept exactly as read back) and the position; the next
+  time it's shown it draws that frame at once, starts the decoder at exactly the same
+  spot and cross-fades to it, so the motion continues instead of jumping
+- Where it plays (Settings): **Home screen** (default) or **Home and lock**
+  - Home screen never touches the lock screen: no writes, no clearing, no work on app
+    open or on edit/settings changes. It shows whatever the phone puts there
+  - Home and lock: "Set as wallpaper" opens the system wallpaper screen with a hint to
+    choose "Home and lock screen" until the lock screen shows motionwall (read-only check,
+    `getWallpaperInfo(FLAG_LOCK)` on Android 14+)
+  - Optional, explicit and confirmed ("This replaces your current lock-screen
+    wallpaper"): "Put a still of this video on the lock screen" (a full-resolution frame
+    framed like the wallpaper by the same renderer) and "Choose lock screen image" (a
+    photo, centre-cropped). These two taps are the only lock-screen writes
+    (`SET_WALLPAPER`)
 - Pause on low battery / battery saver (read when becoming visible, no receiver) and
   double-tap to pause
-- Frame-rate matching: on Android 11+ the wallpaper surface asks for the video's frame
-  rate (`Surface.setFrameRate`, fixed source), so 90/120 Hz screens show it evenly
+- Frame pacing: every video frame is presented at the time ExoPlayer scheduled it for
+  (`eglPresentationTimeANDROID` with the frame's timestamp) instead of whenever the GL
+  thread got to it, so frames land on even vsyncs; plus, on Android 11+, the wallpaper
+  surface asks for the video's frame rate (`Surface.setFrameRate`, fixed source)
 - Edits and settings reload on the wallpaper's next visible; no re-apply needed
 - Wallpaper picker entry: thumbnail, description, settings → app
 - Live RAM display: the headline is motionwall's own memory, app + wallpaper process
@@ -42,17 +45,21 @@ Keep a Changelog; this project follows Semantic Versioning.
   aren't counted twice; once a second, only while that screen is open
 - The Current-wallpaper card says why the wallpaper is still ("Paused · battery
   saver", "Paused · low battery", "Paused · double-tap the home screen to play") or
-  where it plays ("Playing on your home screen · lock screen shows a still image",
-  "Playing on your home and lock screen", "… · set it on the lock screen too")
+  where it plays ("Playing on your home screen", "Playing on your home and lock
+  screen", "… · tap Set as wallpaper to add the lock screen")
 - Unit tests for the play decision, the lifecycle (grace-period release, cancel on a
   quick return, resume hand-off, a 500-step show/hide storm), clip/resume math,
-  retry/backoff, stall detection, PSS/VmRSS parsing and the shared config
+  retry/backoff, stall detection, PSS/VmRSS parsing and the shared config, and the
+  lock-screen rule (with Home screen, opening the app and changing settings never write
+  to the lock screen; only the confirmed action does)
 
 ### Changed
 - Playback is Media3 ExoPlayer (core module only) instead of MediaPlayer, feeding the
   same OpenGL renderer. Trim loop = `ClippingMediaSource` + repeat-one (near-seamless;
   the manual seek loop is gone), speed = `PlaybackParameters`, and when muted or in the
-  wallpaper the audio track is disabled so audio isn't decoded at all
+  wallpaper the audio track is disabled so audio isn't decoded at all (the wallpaper's
+  player has no audio renderer at all). Buffers sized for local files (2–4 s, at most
+  16 MB) instead of ExoPlayer's streaming defaults (up to 50 s / ~130 MB)
 - Battery: hidden → paused at once, then decoder and GL/EGL fully released 1.5 s later
   (a quick return just resumes). Surface destroyed or engine dead → released at once.
   No wake locks, background work or receivers while hidden.
@@ -72,8 +79,11 @@ Keep a Changelog; this project follows Semantic Versioning.
 - Blue flash on screen-on, a delay and "cut" on unlock, stuck after rapid on/off, a
   stuck lock screen and choppy playback (device test): fixed by the resume frame, the
   grace-period release, the single GL thread, no empty presents, ExoPlayer and
-  frame-rate matching above. The keyguard-based "still while locked" logic is gone:
+  frame pacing above. The keyguard-based "still while locked" logic is gone:
   the engine plays wherever the system shows it
+- Stall watchdog no longer restarts variable-frame-rate clips (e.g. screen recordings)
+  that legitimately go seconds without a new frame: it watches frames and the clock
+- The handed-over resume frame is no longer kept alive next to the new session
 - The wallpaper heals itself, and logs each recovery (`adb logcat -s motionwall`):
   - Decoder errors are no longer swallowed: the player is released and restarted where
     it was with backoff (300 ms, 1 s, 3 s; reset after a frame). Also restarted when

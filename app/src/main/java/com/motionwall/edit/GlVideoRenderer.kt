@@ -8,6 +8,7 @@ import android.opengl.EGL14
 import android.opengl.EGLConfig
 import android.opengl.EGLContext
 import android.opengl.EGLDisplay
+import android.opengl.EGLExt
 import android.opengl.EGLSurface
 import android.opengl.GLES11Ext
 import android.opengl.GLES20
@@ -60,6 +61,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  * Never shows an empty frame: nothing is presented (no eglSwapBuffers) until
  * there is content (a resume frame, the still or a video frame), unless
  * [presentEmpty] (the "no video" wallpaper, which is just the clear colour).
+ *
+ * Frame pacing: each video frame is presented at the time ExoPlayer scheduled
+ * it for (eglPresentationTimeANDROID with the frame's timestamp), so frames land
+ * on even vsyncs instead of whenever this thread got to them.
  *
  * Resume frame ([setCover]): a finished, full-screen picture of exactly what was
  * on screen last time ([snapshot]). Drawn as-is until the first live frame, then
@@ -114,6 +119,8 @@ class GlVideoRenderer(
     private var blur = BlurProgram(0)
     private val stMatrix = FloatArray(16)
     private var hasFrame = false
+    /** When the decoder wants the latest frame on screen (System.nanoTime base); 0 = as soon as possible. */
+    private var frameTimeNs = 0L
     private var firstFrameSent = false
     // Still frame (GL_TEXTURE_2D), GL-thread only.
     private var pendingStill: Bitmap? = null
@@ -194,7 +201,8 @@ class GlVideoRenderer(
 
     /**
      * Exactly what's on screen now (cover, live frame or still, fully framed),
-     * at half the output size as RGB_565 (~1.3 MB for 1080x2400). Blocks the
+     * at half the output size, ARGB_8888 rows bottom-up (~2.6 MB for 1080x2400;
+     * only valid for [setCover]). Blocks the
      * caller for at most [timeoutMs]; null if there's nothing to capture.
      */
     fun snapshot(timeoutMs: Long = 300): Bitmap? {
@@ -257,12 +265,13 @@ class GlVideoRenderer(
         try {
             st.updateTexImage()
             st.getTransformMatrix(stMatrix)
+            frameTimeNs = st.timestamp
             hasFrame = true
             frameCount++
         } catch (_: Exception) {
             return
         }
-        render()
+        render(paced = true)
     }
 
     private fun requestRender() {
@@ -480,7 +489,13 @@ class GlVideoRenderer(
         return coverTex != 0 || (st != null && ((hasFrame && st.videoW > 0) || stillTex != 0))
     }
 
-    private fun render() {
+    /**
+     * [paced] = a new video frame: present it at the time the player scheduled it
+     * for (the frame's timestamp is ExoPlayer's vsync-aligned release time), not
+     * whenever this thread got to it. Without that, frames that the decoder hands
+     * over a few ms early or late land on uneven vsyncs: judder.
+     */
+    private fun render(paced: Boolean = false) {
         if (released || eglSurface == EGL14.EGL_NO_SURFACE) return
         // Never present a frame without content: the system keeps showing whatever
         // was there (or nothing) rather than a flash of the clear colour.
@@ -493,6 +508,13 @@ class GlVideoRenderer(
         if (outW <= 0 || outH <= 0) return
 
         val fading = draw(0, outW, outH, outW, outH)
+        if (paced) {
+            val ahead = frameTimeNs - System.nanoTime()
+            // Only a sane, near-future time (the codec's release time); anything else = present now.
+            if (ahead > -MAX_LATE_NS && ahead < MAX_AHEAD_NS) {
+                EGLExt.eglPresentationTimeANDROID(display, eglSurface, frameTimeNs)
+            }
+        }
         if (!EGL14.eglSwapBuffers(display, eglSurface)) {
             when (val err = EGL14.eglGetError()) {
                 EGL14.EGL_BAD_SURFACE, EGL14.EGL_BAD_NATIVE_WINDOW, EGL14.EGL_CONTEXT_LOST ->
@@ -585,7 +607,8 @@ class GlVideoRenderer(
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, coverTex)
         GLES20.glUniform1i(p.uTex, 0)
-        GLES20.glUniformMatrix4fv(p.uTexM, 1, false, FLIP_Y, 0)
+        // The cover's rows are bottom-up, exactly as glReadPixels returned them: no flip.
+        GLES20.glUniformMatrix4fv(p.uTexM, 1, false, IDENTITY, 0)
         GLES20.glUniform1f(p.uAlpha, alpha)
         drawQuad(p.aPos, p.aTex)
         GLES20.glDisable(GLES20.GL_BLEND)
@@ -622,15 +645,11 @@ class GlVideoRenderer(
             coverFadeStart = fadeStart
             val buf = ByteBuffer.allocateDirect(w * h * 4).order(ByteOrder.nativeOrder())
             GLES20.glReadPixels(0, 0, w, h, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf)
-            val rgba = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            // Kept as read (bottom-up, 8 bits per channel: no banding on gradients). It
+            // only ever goes back into setCover, which draws it unflipped.
+            val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             buf.rewind()
-            rgba.copyPixelsFromBuffer(buf)
-            // glReadPixels is bottom-up: flip while converting to RGB_565 (half the memory).
-            val out = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565)
-            val c = android.graphics.Canvas(out)
-            c.scale(1f, -1f, w / 2f, h / 2f)
-            c.drawBitmap(rgba, 0f, 0f, null)
-            rgba.recycle()
+            out.copyPixelsFromBuffer(buf)
             return out
         } finally {
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
@@ -878,6 +897,9 @@ class GlVideoRenderer(
         const val SURFACE_RETRY_MS = 50L
         /** Resume frame → live video cross-fade. */
         const val COVER_FADE_MS = 220L
+        /** Frame timestamps further off than this aren't release times: present at once. */
+        const val MAX_AHEAD_NS = 500_000_000L
+        const val MAX_LATE_NS = 20_000_000L
 
         fun loc(program: Int, name: String) = if (program == 0) -1 else GLES20.glGetUniformLocation(program, name)
 

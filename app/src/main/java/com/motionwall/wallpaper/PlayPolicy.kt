@@ -9,8 +9,7 @@ enum class StillReason { NoVideo, UserPaused, PowerSave, LowBattery }
 /**
  * Everything the "should it play?" decision depends on, read when it's needed
  * (no receivers). There is no lock-screen rule: the engine plays wherever the
- * system shows it. "Home only" is done by giving the lock screen its own static
- * image ([LockScreen]), so the engine simply isn't visible there.
+ * system shows it. motionwall never changes the lock screen by itself.
  */
 data class Conditions(
     /** A saved, readable video exists. */
@@ -24,6 +23,16 @@ data class Conditions(
     /** Double-tapped to pause (only counts while Double-tap to pause is on). */
     val userPaused: Boolean,
 )
+
+/** The outcome of "Set as wallpaper" ([PlayPolicy.setAction]). */
+enum class SetAction {
+    /** Already the wallpaper: the saved edit is picked up on its next showing. */
+    Saved,
+    /** Open the system's live-wallpaper screen for motionwall. */
+    OpenSystem,
+    /** Same, with a hint to choose "Home and lock screen". */
+    OpenSystemForLock,
+}
 
 /** Where the wallpaper actually plays, for the Current-wallpaper card. */
 data class Placement(
@@ -64,11 +73,23 @@ object PlayPolicy {
             StillReason.LowBattery -> "Paused · low battery"
             StillReason.NoVideo -> "Paused · video not available"
             null -> when {
-                !p.wantsLock -> "Playing on your home screen · lock screen shows a still image"
-                p.lockShowsUs == false -> "Playing on your home screen · set it on the lock screen too"
+                !p.wantsLock -> "Playing on your home screen"
+                p.lockShowsUs == false -> "Playing on your home screen · tap Set as wallpaper to add the lock screen"
                 else -> "Playing on your home and lock screen"
             }
         }
+    }
+
+    /**
+     * What "Set as wallpaper" does. Home screen (the default) never involves the
+     * lock screen: it opens the system screen only when motionwall isn't set yet.
+     * Home and lock: the system screen (with a hint to pick "Home and lock
+     * screen") whenever the lock screen isn't showing motionwall yet.
+     */
+    fun setAction(active: Boolean, wantsLock: Boolean, lockShowsUs: Boolean): SetAction = when {
+        wantsLock && !(active && lockShowsUs) -> SetAction.OpenSystemForLock
+        !active -> SetAction.OpenSystem
+        else -> SetAction.Saved
     }
 
     /** level/scale from ACTION_BATTERY_CHANGED; unknown values never count as low. */

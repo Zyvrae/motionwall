@@ -39,8 +39,9 @@ fun SettingsScreen(
     onChange: (AppSettings) -> Unit,
     onMenu: () -> Unit,
     live: Live? = null,
+    hasVideo: Boolean = false,
+    onPutVideoStill: () -> Unit = {},
     onChooseLockImage: () -> Unit = {},
-    onUseVideoFrame: () -> Unit = {},
 ) {
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.padding(horizontal = 8.dp)) { TopBar("Settings", onMenu = onMenu) }
@@ -118,20 +119,23 @@ fun SettingsScreen(
                 )
                 Spacer(Modifier.height(6.dp))
                 BasicText(
-                    when {
-                        settings.lockScreen -> "Plays on the lock screen too, which uses a little more battery."
-                        settings.lockImageCustom -> "The lock screen shows your picture. Nothing plays there."
-                        else -> "The lock screen shows a still frame of your video, framed the same way. Nothing plays there."
-                    },
+                    if (settings.lockScreen) "When you tap Set as wallpaper, choose \u201cHome and lock screen\u201d in the " +
+                        "system screen. Uses a little more battery."
+                    else "motionwall never changes your lock screen. It shows whatever your phone puts there.",
                     style = Type.label.copy(color = Navy62),
                 )
                 if (!settings.lockScreen) {
+                    HairlineDivider(Modifier.padding(vertical = 16.dp))
+                    BasicText("Lock screen picture", style = Type.body)
+                    Spacer(Modifier.height(4.dp))
+                    BasicText(
+                        "Optional. Each replaces your current lock-screen wallpaper (you'll be asked first).",
+                        style = Type.label.copy(color = Navy62),
+                    )
                     Spacer(Modifier.height(12.dp))
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (hasVideo) Pill("Put a still of this video on the lock screen", PillStyle.Frost, onPutVideoStill, compact = true)
                         Pill("Choose lock screen image", PillStyle.Frost, onChooseLockImage, compact = true)
-                        if (settings.lockImageCustom) {
-                            Pill("Use a frame from the video", PillStyle.Frost, onUseVideoFrame, compact = true)
-                        }
                     }
                 }
                 HairlineDivider(Modifier.padding(top = 16.dp, bottom = 6.dp))

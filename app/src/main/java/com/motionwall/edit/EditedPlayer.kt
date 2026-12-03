@@ -27,7 +27,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.RenderersFactory
-import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.audio.MediaCodecAudioRenderer
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.ClippingMediaSource
@@ -119,7 +119,6 @@ class EditedPlayer(
     private var scrubbing = false
     /** File position to start from next time a player starts (resume / recovery). */
     private var startAtMs: Long? = null
-    private var fastStart = false
     private var lastPositionMs = 0L
     /** Written on ExoPlayer's playback thread by [DurationProbe]. */
     @Volatile private var probedDurationMs = 0L
@@ -261,13 +260,12 @@ class EditedPlayer(
     /**
      * Resume where the last session left off: [frame] (a full-screen picture of
      * what was on screen) is shown at once and cross-faded to live video, which
-     * starts at [positionMs] with a fast (closest key frame) seek.
+     * starts at exactly [positionMs] (the frame stays up while the decoder catches up).
      */
     fun setResume(frame: Bitmap?, positionMs: Long) {
         cover = frame
         renderer?.setCover(frame)
         startAtMs = positionMs
-        fastStart = true
     }
 
     /** What's on screen now (half size, RGB_565) for the next session's [setResume]. */
@@ -352,7 +350,6 @@ class EditedPlayer(
         ready = false
         hasSource = true
         val within = Clip.startWithin(c, startAt, durationMs)
-        p.setSeekParameters(if (fastStart) SeekParameters.CLOSEST_SYNC else SeekParameters.EXACT)
         p.setMediaSource(buildSource(c), within)
         p.prepare()
         main.removeCallbacks(prepareTimeout)
@@ -377,7 +374,9 @@ class EditedPlayer(
             val frames = renderer?.frameCount ?: return
             if (frames > framesAtStart) backoff.reset() // healthy since this player started
             val expecting = ready && wantPlaying && !scrubbing && live && p.playWhenReady
-            if (stall.check(SystemClock.uptimeMillis(), frames, expecting)) {
+            // Progress = new frames OR the clock moving: a variable-frame-rate clip (screen
+            // recordings) can go seconds without a new frame and must not count as a stall.
+            if (stall.check(SystemClock.uptimeMillis(), frames + p.currentPosition, expecting)) {
                 fail("no new frame for ${STALL_MS / 1000} s (position $positionMs ms)")
                 return
             }
@@ -408,7 +407,6 @@ class EditedPlayer(
     private fun fail(reason: String) {
         Log.w(TAG, "player: $reason")
         startAtMs = positionMs
-        fastStart = true
         releasePlayer(clearFrame = false)
         if (!live || input == null) return
         val delay = backoff.next()
@@ -427,8 +425,6 @@ class EditedPlayer(
             if (state == Player.STATE_READY && !ready) {
                 ready = true
                 main.removeCallbacks(prepareTimeout)
-                // Fast start done: later seeks (scrubbing) are exact again.
-                if (fastStart) { fastStart = false; p.setSeekParameters(SeekParameters.EXACT) }
                 val d = probedDurationMs
                 if (d > 0L && d != durationMs) { durationMs = d; onDuration(d) }
                 reportFrameRate()
@@ -454,7 +450,8 @@ class EditedPlayer(
         if (exo != null) return
         main.removeCallbacks(retry)
         framesAtStart = renderer?.frameCount ?: 0L
-        val p = ExoPlayer.Builder(context, renderers(context), ProgressiveMediaSource.Factory(DefaultDataSource.Factory(context)))
+        val p = ExoPlayer.Builder(context, renderers(context, audible), ProgressiveMediaSource.Factory(DefaultDataSource.Factory(context)))
+            .setLoadControl(localFileBuffers())
             .setLooper(main.looper)
             .build()
         exo = p
@@ -467,7 +464,7 @@ class EditedPlayer(
         p.playWhenReady = false
         applyVolume() // sets the audio track before the first prepare
         // Resume (or recovery) position; else where a policy pause stopped it; else the trim start.
-        val at = startAtMs ?: lastPositionMs.takeIf { it > 0L }?.also { fastStart = true } ?: trimStart
+        val at = startAtMs ?: lastPositionMs.takeIf { it > 0L } ?: trimStart
         startAtMs = null
         loadSource(startAt = at)
     }
@@ -518,6 +515,7 @@ class EditedPlayer(
             it.showLive(live)
             still?.let(it::setStill)
             cover?.let(it::setCover)
+            cover = null // the renderer owns it now; don't keep a second reference
         }
         pushFraming()
     }
@@ -563,19 +561,32 @@ class EditedPlayer(
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
 
-        /** Only what we play: one video and one audio renderer (no text/metadata/image). */
-        fun renderers(context: Context) = RenderersFactory { handler, video, audio, _, _ ->
-            arrayOf(
-                MediaCodecVideoRenderer.Builder(context)
-                    .setMediaCodecSelector(MediaCodecSelector.DEFAULT)
-                    .setEnableDecoderFallback(true)
-                    .setAllowedJoiningTimeMs(5_000)
-                    .setEventHandler(handler)
-                    .setEventListener(video)
-                    .setMaxDroppedFramesToNotify(50)
-                    .build(),
-                MediaCodecAudioRenderer(context, MediaCodecSelector.DEFAULT, handler, audio),
-            )
+        /**
+         * Local files only, so a few seconds of buffer is plenty. ExoPlayer's
+         * defaults (up to 50 s / ~130 MB for video) are sized for streaming and
+         * would hold tens of MB of a 4K file in RAM for nothing.
+         */
+        fun localFileBuffers() = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(2_000, 4_000, 250, 500)
+            .setTargetBufferBytes(16 * 1024 * 1024)
+            .setPrioritizeTimeOverSizeThresholds(false)
+            .build()
+
+        /**
+         * Only what we play: one video renderer, plus an audio renderer only when
+         * sound is possible at all (never in the wallpaper). No text/metadata/image.
+         */
+        fun renderers(context: Context, audible: Boolean) = RenderersFactory { handler, video, audio, _, _ ->
+            val v = MediaCodecVideoRenderer.Builder(context)
+                .setMediaCodecSelector(MediaCodecSelector.DEFAULT)
+                .setEnableDecoderFallback(true)
+                .setAllowedJoiningTimeMs(5_000)
+                .setEventHandler(handler)
+                .setEventListener(video)
+                .setMaxDroppedFramesToNotify(50)
+                .build()
+            if (audible) arrayOf(v, MediaCodecAudioRenderer(context, MediaCodecSelector.DEFAULT, handler, audio))
+            else arrayOf(v)
         }
     }
 }

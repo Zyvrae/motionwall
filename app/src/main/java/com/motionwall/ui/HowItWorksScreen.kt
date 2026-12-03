@@ -64,8 +64,8 @@ private val Faq = listOf(
     "Does it drain battery?" to
         "Only while the home screen is on display. Short loops at normal resolution cost little. When it's hidden, it uses no power at all.",
     "What shows on the lock screen?" to
-        "By default, a still frame of your video, framed exactly like the wallpaper, so nothing plays there. " +
-            "You can pick your own picture in Settings, or choose Home and lock to play it there too.",
+        "Whatever your phone puts there: motionwall never changes it on its own. Choose Home and lock in Settings " +
+            "to play it there too, or put a still of your video or a photo there from Settings.",
     "Can I use any video?" to
         "Any video your phone can play. Very long or very high-resolution files work, but they take more battery.",
     "Why is it muted?" to

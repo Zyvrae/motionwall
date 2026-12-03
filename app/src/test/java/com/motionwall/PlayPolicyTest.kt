@@ -3,6 +3,7 @@ package com.motionwall
 import com.motionwall.wallpaper.Conditions
 import com.motionwall.wallpaper.Placement
 import com.motionwall.wallpaper.PlayPolicy
+import com.motionwall.wallpaper.SetAction
 import com.motionwall.wallpaper.Show
 import com.motionwall.wallpaper.StillReason
 import org.junit.Assert.assertEquals
@@ -54,14 +55,28 @@ class PlayPolicyTest {
     }
 
     @Test fun cardStatusSaysWhereItPlays() {
-        assertEquals("Playing on your home screen · lock screen shows a still image", PlayPolicy.cardStatus(ok, homeOnly))
+        assertEquals("Playing on your home screen", PlayPolicy.cardStatus(ok, homeOnly))
         assertEquals("Playing on your home and lock screen", PlayPolicy.cardStatus(ok, homeAndLock))
         // Asked for lock too, but the system shows something else there.
         assertEquals(
-            "Playing on your home screen · set it on the lock screen too",
+            "Playing on your home screen · tap Set as wallpaper to add the lock screen",
             PlayPolicy.cardStatus(ok, homeAndLock.copy(lockShowsUs = false)),
         )
         // Can't tell on this Android version: trust the setting.
         assertEquals("Playing on your home and lock screen", PlayPolicy.cardStatus(ok, homeAndLock.copy(lockShowsUs = null)))
+    }
+
+    @Test fun setAsWallpaper_homeScreenNeverInvolvesTheLockScreen() {
+        // Home screen (default): only "is it set?" matters; the lock screen isn't even consulted.
+        for (lockShowsUs in listOf(true, false)) {
+            assertEquals(SetAction.OpenSystem, PlayPolicy.setAction(active = false, wantsLock = false, lockShowsUs = lockShowsUs))
+            assertEquals(SetAction.Saved, PlayPolicy.setAction(active = true, wantsLock = false, lockShowsUs = lockShowsUs))
+        }
+    }
+
+    @Test fun setAsWallpaper_homeAndLockOpensTheSystemScreenUntilTheLockScreenIsUs() {
+        assertEquals(SetAction.OpenSystemForLock, PlayPolicy.setAction(active = false, wantsLock = true, lockShowsUs = false))
+        assertEquals(SetAction.OpenSystemForLock, PlayPolicy.setAction(active = true, wantsLock = true, lockShowsUs = false))
+        assertEquals(SetAction.Saved, PlayPolicy.setAction(active = true, wantsLock = true, lockShowsUs = true))
     }
 }

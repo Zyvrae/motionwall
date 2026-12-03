@@ -48,7 +48,7 @@ import com.motionwall.wallpaper.WallpaperStatus
  *   later. Shown again inside that window (screen flicked off/on) → it just resumes.
  * - Before releasing, the last frame (half size, RGB_565, ~1–2 MB in memory) and
  *   the position are kept. The next showing draws that frame first, starts the
- *   decoder at the same position (fast key-frame seek) and cross-fades to it.
+ *   decoder at exactly the same position and cross-fades to it.
  *   The cached first-trim still is only for a true cold start.
  * - No frame is ever presented without content; the clear colour is black.
  * - All GL work for every session runs on one shared thread, in order, so two
