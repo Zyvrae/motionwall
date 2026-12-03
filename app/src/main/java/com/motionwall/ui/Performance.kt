@@ -64,11 +64,10 @@ fun rememberLive(enabled: Boolean, settings: AppSettings, hasVideo: Boolean): Li
     return live
 }
 
-/** Landing: "RAM · app 84 MB · wallpaper 18 MB" on a small glass pill. */
+/** Landing: "motionwall · 92 MB" (app + wallpaper) on a small glass pill. */
 @Composable
 fun RamPill(d: Diagnostics?, modifier: Modifier = Modifier) {
-    val text = if (d == null) "RAM · measuring…"
-    else "RAM · app ${mb(d.appRssKb)} · wallpaper ${if (d.wallpaperRssKb == null) "not running" else mb(d.wallpaperRssKb)}"
+    val text = "motionwall · ${d?.motionwallKb?.let(::mb) ?: "measuring…"}"
     val shape = RoundedCornerShape(50)
     Box(
         modifier
@@ -76,26 +75,41 @@ fun RamPill(d: Diagnostics?, modifier: Modifier = Modifier) {
             .background(Tint)
             .border(1.dp, TintEdge, shape)
             .padding(horizontal = 14.dp, vertical = 7.dp)
-            .semantics { contentDescription = text },
+            .semantics { contentDescription = "motionwall uses ${d?.motionwallKb?.let(::mb) ?: "measuring"} of memory" },
     ) {
         BasicText(text, style = Type.label.copy(color = Navy62), maxLines = 1)
     }
 }
 
-/** Settings → Performance: the numbers behind the pill, plus the wallpaper's state. */
+/**
+ * Settings → Performance: motionwall's own memory as the headline (app +
+ * wallpaper), the breakdown under it, and the phone's RAM as a small aside.
+ */
 @Composable
 fun PerformanceCard(d: Diagnostics?) {
     Card {
-        Row2("App RAM", mb(d?.appRssKb))
-        Row2("Wallpaper RAM", if (d != null && d.wallpaperRssKb == null) "Not running" else mb(d?.wallpaperRssKb))
-        Row2("App Java heap", d?.let { mb(it.javaHeapKb) } ?: "—")
-        Row2("App native heap", d?.let { mb(it.nativeHeapKb) } ?: "—")
+        BasicText(
+            "motionwall uses ${d?.motionwallKb?.let(::mb) ?: "…"}",
+            style = Type.title.copy(color = Navy),
+            modifier = Modifier.semantics { contentDescription = "motionwall uses ${mb(d?.motionwallKb)} of memory" },
+        )
+        Spacer(Modifier.height(10.dp))
+        Row2("App", mb(d?.appKb))
+        Row2("Wallpaper", if (d != null && d.wallpaperKb == null) "Not running" else mb(d?.wallpaperKb))
+        Row2("Java heap (app)", d?.let { mb(it.javaHeapKb) } ?: "—")
+        Row2("Native heap (app)", d?.let { mb(it.nativeHeapKb) } ?: "—")
         Row2("Wallpaper state", d?.let { stateLabel(it.wallpaper) } ?: "—")
-        Row2("Available on this phone", d?.let { "${mb(it.availKb)} of ${mb(it.totalKb)}" } ?: "—")
         Spacer(Modifier.height(8.dp))
         BasicText(
-            "The wallpaper runs in its own process and lets go of its video decoder whenever it's hidden, " +
-                "so while you're in the app it reads Released. Updates every second while this screen is open.",
+            d?.let { "Phone: ${mb(it.deviceAvailKb)} free of ${mb(it.deviceTotalKb)}" } ?: "Phone: —",
+            style = Type.label.copy(color = Navy62),
+        )
+        Spacer(Modifier.height(6.dp))
+        BasicText(
+            "The wallpaper runs in its own process and lets go of its video decoder shortly after it's hidden, " +
+                "so while you're in the app it reads Released. " +
+                (if (d?.proportional == false) "Shown as resident memory. " else "Shared memory is split fairly between the two. ") +
+                "Updates every second while this screen is open.",
             style = Type.label.copy(color = Navy62),
         )
     }
@@ -104,6 +118,7 @@ fun PerformanceCard(d: Diagnostics?) {
 private fun stateLabel(s: WallpaperStatus.State) = when (s) {
     WallpaperStatus.State.Live -> "Live"
     WallpaperStatus.State.Still -> "Still"
+    WallpaperStatus.State.Paused -> "Paused (hidden)"
     WallpaperStatus.State.Released -> "Released"
 }
 

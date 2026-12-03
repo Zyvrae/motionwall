@@ -12,13 +12,14 @@ help page and a settings page.
 
 ## Stack (keep it tiny)
 - Kotlin, single module, Gradle KTS.
-- Jetpack Compose + Material 3 **only**. No Coil/Glide/Lottie/ExoPlayer/FFmpeg or
-  any other library. Thumbnails via `MediaMetadataRetriever`; playback via
-  `MediaPlayer`; framing + blurred fill via the existing OpenGL ES 2 renderer
-  (`edit/GlVideoRenderer.kt`) — one decoder drawn twice.
+- Jetpack Compose + Material 3, plus **Media3 ExoPlayer** — `androidx.media3:media3-exoplayer`
+  only (no UI, DASH/HLS or extension modules) — the **one** allowed playback library.
+  No Coil/Glide/Lottie/FFmpeg or any other library. Thumbnails via `MediaMetadataRetriever`;
+  playback via ExoPlayer → `setVideoSurface(renderer input)`; framing + blurred fill via the
+  OpenGL ES 2 renderer (`edit/GlVideoRenderer.kt`) — one decoder drawn twice.
 - One bundled asset only: **Space Grotesk** variable TTF (~52KB, OFL, Latin 300–700).
 - minSdk 24. Release: `isMinifyEnabled=true`, `isShrinkResources=true`, R8 full
-  mode. Target release APK ~1MB. See BUILD.md.
+  mode. Release APK ~1.5MB (ExoPlayer + Guava after R8). See BUILD.md.
 
 ## Design = v4 "alpine / glacier" + v5 refinements (see DESIGN.md)
 - **Glacier-dominant.** Glacier `#62A7EA` is the background field everywhere; Snow
@@ -39,7 +40,7 @@ help page and a settings page.
   **fixed ~900ms timer** (coroutine `delay`, never an animation-completion callback,
   so it works with system animations off) it cross-fades to Landing. No morph;
   reduced-motion → instant.
-- **Landing:** scrollable (RAM pill under the Current-wallpaper card); `☰` top-right opens the drawer **from the right** (Home /
+- **Landing:** scrollable ("motionwall · N MB" pill under the Current-wallpaper card); `☰` top-right opens the drawer **from the right** (Home /
   My wallpaper / How it works / Settings / About); hero frame is **display-only**;
   "Choose a video" is the primary picker trigger; "Current wallpaper" preview card
   (thumbnail, name, status, Manage / Change). No How-it-works/Settings cards (v5).
@@ -52,7 +53,7 @@ help page and a settings page.
 - **How it works:** full scrollable page — steps + tips + short FAQ.
 - **Settings:** four groups + Performance — Fit & blur (mode + blur-intensity + dim sliders),
   Wallpaper dimming, Playback (speed / loop whole-vs-trimmed / double-tap),
-  Where it plays (home / home+lock / pause-on-low-battery).
+  Where it plays (home / home+lock, lock screen image / pause-on-low-battery).
 
 ## Launch & state (v4 — important)
 - App **always opens to Landing** via the splash. **Never** auto-navigate to
@@ -69,7 +70,9 @@ start/end, speed, mute, stretch) in SharedPreferences and apply at playback. Fit
 intensity, background dim and wallpaper dim are app-wide `AppSettings` (Settings
 page), also SharedPreferences, and reach the renderer as a `Look`. No new video file is written. Keep framing math in one reusable
 place so the wallpaper service matches the preview exactly.
-- Trim: seek to start, loop at end (min 0.5s). Speed: `setPlaybackParams`.
+- Trim: `ClippingMediaSource(start, end)` + `REPEAT_MODE_ONE` (min 0.5s); no manual seek
+  loop. Scrubbing switches to the unclipped source. Speed: `PlaybackParameters`. Muted /
+  wallpaper: `setTrackTypeDisabled(AUDIO)` so audio is never decoded.
 - **Blur fill:** below full-cover, draw a full edge-to-edge gaussian-blurred,
   scaled-to-cover (~110%), ~25%-dimmed copy of the same frame behind the sharp one,
   with a soft vignette. Never flat grey bands. Intensity user-controllable.
@@ -82,15 +85,37 @@ wallpaper. No re-encode. Screen resolution is the only cap. 4K plays full-qualit
 (more battery).
 
 ## Battery & RAM (the whole point)
-- `onVisibilityChanged(true)` → create + start. `onVisibilityChanged(false)` →
-  **fully `release()`** the player.
+- "Always release", invisibly (`WallpaperController`, all on the engine's main thread):
+  - Hidden → **pause at once**; **fully release** player + GL/EGL `GRACE_MS` (1.5 s) later.
+    Shown again inside that window → just resume (no rebuild). Surface destroyed / engine
+    destroyed → release at once.
+  - Before releasing: keep the last frame (`snapshot()`: glReadPixels, half-res RGB_565, in
+    memory) + the position. Next show: draw that frame full-screen, start ExoPlayer at the
+    position (`SeekParameters.CLOSEST_SYNC`), cross-fade to live on the first decoded frame.
+    The `StillCache` first-trim still is only for a true cold start (or a changed edit).
+  - **Never present a frame without content**: no `eglSwapBuffers` until a still, resume
+    frame or video frame is there. Wallpaper clear colour is **black**, never glacier.
+  - All GL for every renderer runs on **one** shared thread (`edit/GlThread`), FIFO, with
+    `makeCurrent()` before any GL — overlapping sessions are impossible.
+  - API 30+: `Surface.setFrameRate(videoFps × speed, FIXED_SOURCE)` on the wallpaper surface
+    (ExoPlayer's own frame-rate strategy is OFF). Render only on new frames; no per-frame
+    allocations.
+- **Where it plays** is NOT decided by the engine (no keyguard logic anywhere): it plays
+  wherever the system shows it. Home only = a static lock image via
+  `WallpaperManager.setBitmap(…, FLAG_LOCK)` (`wallpaper/LockScreen`): by default a
+  screen-size frame rendered through the same renderer (same Edit + Look), or the user's
+  photo (centre-cropped). Home + lock = clear that image (only if we set it, except on an
+  explicit toggle); if the lock screen still isn't us (`getWallpaperInfo(FLAG_LOCK)`, API
+  34+) open the system screen with a hint.
 - The wallpaper service runs in `android:process=":wallpaper"`. It must NOT read
   SharedPreferences: the app publishes `Edit` + `AppSettings` through
   `wallpaper/SharedConfig` (atomic file write) and the engine reads it on every visible.
   Its state goes back the same way (`WallpaperStatus`).
-- No polling: timers only while there's work (trim loop: one post per pass; watchdog:
+- No polling: timers only while there's work (grace release: one post; watchdog:
   1 s only while frames are expected; RAM ticker: 1 s only while Landing/Settings is resumed).
-- Idle (hidden) ~2–5MB. Decoding on-screen ~40–100MB is normal/unavoidable; the win
+- RAM shown to the user is motionwall's own: app + wallpaper process, PSS from
+  `/proc/<pid>/smaps_rollup` (VmRSS fallback), headline + breakdown; device RAM small.
+- Idle (hidden, after the grace period) ~2–5MB. Decoding on-screen ~40–100MB is normal/unavoidable; the win
   is full release when hidden. No background work, services, or wake locks while
   hidden.
 
@@ -123,6 +148,13 @@ gesture mirrors on-screen back.
   `SharedConfig` (a file; prefs don't cross processes). Live RAM pill + Settings →
   Performance (VmRSS from /proc, 1 s, only while visible). Card status says why it's still.
   Trim loop is one timer per pass; still blur cached; no per-frame allocations.
+- ✅ **v1.0.0 playback + lifecycle rework** (device test: blue flash, unlock cut, stuck after
+  rapid on/off, choppy, stuck lock screen): Media3 ExoPlayer (clipping + repeat-one, audio
+  track disabled when muted); 1.5 s grace release with resume frame + position and
+  cross-fade; no empty presents, black clear; one shared GL thread; `setFrameRate` on API 30+;
+  keyguard logic removed — home-only = static lock image (video frame or chosen photo),
+  home + lock = follow home / system chooser hint; RAM headline = motionwall total (PSS).
+  Release APK ~1.5MB.
 
 ## Testing
 No emulator in the build container (no KVM). Wallpaper issues on a device:
@@ -140,19 +172,27 @@ APK to test first, then the shrunk release.
 - `edit/Framing.kt` — pure framing math (content matrix incl. stretch, gap test, contain/min zoom,
   clamp, pinch, snapping).
 - `edit/GlVideoRenderer.kt` — EGL/GLES2: OES video at native res; edge-to-edge blurred fill
-  (110% cover, 1/8 FBO, separable gaussian, vignette, rounded clip); feathered seam; wallpaper dim.
-- `edit/EditedPlayer.kt` — MediaPlayer → renderer; trim loop, speed, mute, scrubbing; can render
-  into a borrowed Surface (wallpaper), show a still, and go still/live (still = decoder released).
+  (110% cover, 1/8 FBO, separable gaussian, vignette, rounded clip); feathered seam; wallpaper dim;
+  resume "cover" frame + cross-fade; `snapshot()`; never presents without content.
+- `edit/GlThread.kt` — the one process-wide GL thread all renderers share.
+- `edit/Clip.kt` — pure trim → clip math and where a resumed session starts inside it.
+- `edit/EditedPlayer.kt` — ExoPlayer → renderer; clipped loop, speed, mute (audio track off),
+  scrubbing; can render into a borrowed Surface (wallpaper), show a still / resume frame, go
+  still/live (still = decoder released); error/stall recovery with backoff; reports frame rate.
 - `edit/StillCache.kt` — first trimmed frame, one small JPEG per edit in cacheDir (no black flash).
 - `VideoWallpaperService.kt` — the live wallpaper engine; delegates lifecycle to `WallpaperController`.
-- `wallpaper/PlayPolicy.kt` — pure "live or still?" decision (lock, battery, saver, user pause).
-- `wallpaper/WallpaperController.kt` — pure engine lifecycle: open on visible+surface, release on
-  hidden/destroyed, rebuild on config change, double-tap toggle.
+- `wallpaper/PlayPolicy.kt` — pure "live or still?" decision (battery, saver, user pause; no lock
+  rule) + card status from `Placement` (home only / home + lock / lock not us).
+- `wallpaper/WallpaperController.kt` — pure engine lifecycle: open on visible+surface, pause on
+  hidden + release after the grace period, resume hand-off, rebuild on config change, double-tap.
+- `wallpaper/LockScreen.kt` — home-only lock image (framed video frame or chosen photo),
+  home + lock (clear / is-it-us check); runs on its own single worker thread.
 - `wallpaper/WallpaperApply.kt` — is-active check + change/chooser intents + card status line.
 - `wallpaper/SharedConfig.kt` — app → wallpaper config file (Edit + AppSettings), and
-  `WallpaperStatus` (wallpaper → app: Live / Still / Released, reason, user-paused).
-- `wallpaper/Recovery.kt` — pure `Backoff`, `StallWatch`, `KeyguardRecheck` + `Scheduler`.
-- `diag/Diagnostics.kt` — VmRSS from /proc/<pid>/status for app + wallpaper, heaps, avail RAM.
+  `WallpaperStatus` (wallpaper → app: Live / Still / Paused / Released, reason, user-paused).
+- `wallpaper/Recovery.kt` — pure `Backoff`, `StallWatch` + `Scheduler`.
+- `diag/Diagnostics.kt` — PSS (smaps_rollup; VmRSS fallback) for app + wallpaper, motionwall
+  total, heaps, device RAM.
 - `ui/Performance.kt` — `rememberLive` (1 s ticker while resumed), `RamPill`, `PerformanceCard`.
 - `res/xml/wallpaper.xml` + `res/drawable/wallpaper_thumb.xml` — picker entry.
 - `ui/App.kt` — navigation (always starts at Landing), picker, back, drawer, splash.
@@ -168,9 +208,10 @@ APK to test first, then the shrunk release.
 - `src/test/.../SplashTest.kt` — Robolectric: splash reaches Landing with animator scale 0 and 1.
 - `src/test/.../FramingTest.kt` — snapping, stretch, edit encode/decode back-compat.
 - `src/test/.../PlayPolicyTest.kt`, `WallpaperControllerTest.kt` — play decision + card status;
-  lifecycle with a fake session (no leaks, no double-create under flapping, rebuild-once).
-- `src/test/.../RecoveryTest.kt` — backoff, stall watchdog, keyguard re-check (fake scheduler).
-- `src/test/.../SharedStateTest.kt` — config/status encoding, VmRSS parsing.
+  lifecycle with a fake session + `FakeScheduler` (grace release, quick-return cancel, resume
+  hand-off, show/hide storm, no leaks/double-create, rebuild-once). `ClipTest` — clip/resume math.
+- `src/test/.../RecoveryTest.kt` — backoff, stall watchdog.
+- `src/test/.../SharedStateTest.kt` — config/status encoding, PSS/VmRSS parsing, motionwall total.
 
 ## Versioning & workflow
 - SemVer; `CHANGELOG.md` (Keep a Changelog). v0.5.0 = UI + editor + rendering

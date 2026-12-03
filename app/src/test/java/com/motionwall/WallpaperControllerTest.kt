@@ -5,96 +5,182 @@ import com.motionwall.wallpaper.WallpaperController
 import com.motionwall.wallpaper.WallpaperSession
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The engine lifecycle against a fake player/renderer session. */
+/** The engine lifecycle against a fake player/renderer session, on virtual time. */
 class WallpaperControllerTest {
 
+    /** What a released session hands the next one (frame + position). */
+    private data class Resume(val from: Int, val positionMs: Long)
+
     /** Stands in for EditedPlayer + GlVideoRenderer on the wallpaper surface. */
-    private class FakeSession(val config: String) : WallpaperSession {
+    private inner class FakeSession(val id: Int, val config: String, val resume: Resume?) : WallpaperSession<Resume> {
         var live: Boolean? = null
+        var playing = false
         var size = 0 to 0
         var released = 0
+        var positionMs = 0L
         override fun showLive(on: Boolean) { check(released == 0) { "used after release" }; live = on }
+        override fun setShown(shown: Boolean) { check(released == 0) { "used after release" }; playing = shown }
         override fun resize(width: Int, height: Int) { size = width to height }
-        override fun release() { released++ }
+        override fun release(): Resume {
+            released++
+            check(open.isEmpty() || open.single() !== this) // the controller forgot it first
+            return Resume(id, positionMs)
+        }
     }
 
     private var config = "edit-1"
     private var decision = Show.Live
     private val sessions = mutableListOf<FakeSession>()
     private val open get() = sessions.filter { it.released == 0 }
-    private val c = WallpaperController(
+    private val clock = FakeScheduler()
+    private val c = WallpaperController<String, Resume>(
         config = { config },
-        open = { k, w, h -> FakeSession(k).also { it.size = w to h; sessions += it } },
+        open = { k, w, h, r ->
+            check(open.isEmpty()) { "a second session while one is open" }
+            FakeSession(sessions.size, k, r).also { it.size = w to h; sessions += it }
+        },
         decide = { paused -> if (paused) Show.Still else decision },
+        scheduler = clock,
     )
+    private val grace = WallpaperController.GRACE_MS
 
     private fun assertNoLeaks() {
         assertTrue("at most one session", open.size <= 1)
         sessions.forEach { assertTrue("released at most once", it.released <= 1) }
     }
 
-    @Test fun visibleCreatesAndPlays_hiddenReleasesEverything() {
-        c.surfaceChanged(1080, 2400)
-        c.visibilityChanged(true)
+    private fun show() { c.surfaceChanged(1080, 2400); c.visibilityChanged(true) }
+
+    @Test fun visibleCreatesAndPlays() {
+        show()
         assertEquals(1, sessions.size)
         assertEquals(true, sessions[0].live)
+        assertTrue(sessions[0].playing)
         assertEquals(1080 to 2400, sessions[0].size)
+        assertNull(sessions[0].resume)                    // cold start
+    }
+
+    @Test fun hiddenPausesAtOnceAndReleasesAfterTheGracePeriod() {
+        show()
         c.visibilityChanged(false)
-        assertEquals(1, sessions[0].released)
+        assertFalse(sessions[0].playing)                    // paused immediately
+        assertEquals(0, sessions[0].released)
+        assertTrue(c.isPaused)
+        clock.advanceBy(grace - 1)
+        assertEquals(0, sessions[0].released)
+        clock.advanceBy(1)
+        assertEquals(1, sessions[0].released)             // everything let go
         assertFalse(c.isOpen)
+        assertEquals(0, clock.pending)                    // nothing left scheduled while hidden
+    }
+
+    @Test fun shownAgainWithinTheGracePeriodJustResumes() {
+        show()
+        c.visibilityChanged(false)
+        clock.advanceBy(grace / 2)
+        c.visibilityChanged(true)
+        assertEquals(1, sessions.size)                    // same session, no rebuild
+        assertTrue(sessions[0].playing)
+        clock.advanceBy(grace * 4)
+        assertEquals(0, sessions[0].released)             // the pending release was cancelled
+        assertEquals(0, clock.pending)
+    }
+
+    @Test fun nextSessionResumesFromTheLastFrameAndPosition() {
+        show()
+        sessions[0].positionMs = 4_321
+        c.visibilityChanged(false)
+        clock.advanceBy(grace)
+        c.visibilityChanged(true)
+        assertEquals(2, sessions.size)
+        assertEquals(Resume(from = 0, positionMs = 4_321), sessions[1].resume)
+    }
+
+    @Test fun changedEditStartsCold() {
+        show()
+        c.visibilityChanged(false)
+        clock.advanceBy(grace)
+        config = "edit-2"
+        c.visibilityChanged(true)
+        assertEquals("edit-2", sessions[1].config)
+        assertNull(sessions[1].resume)                    // old frame belongs to another edit
+    }
+
+    @Test fun rapidShowHideStorm() {
+        c.surfaceChanged(1080, 2400)
+        var expectedSessions = 0
+        var wasOpen = false
+        repeat(500) { i ->
+            val gap = longArrayOf(0, 16, 120, 700, grace - 1, grace, grace + 300)[i % 7]
+            c.visibilityChanged(true)
+            if (!wasOpen) expectedSessions++
+            c.visibilityChanged(true)                     // duplicate visible: no second session
+            assertTrue(open.single().playing)
+            c.visibilityChanged(false)
+            c.visibilityChanged(false)                    // duplicate hidden: no double release
+            clock.advanceBy(gap)
+            wasOpen = c.isOpen
+            assertNoLeaks()
+            assertTrue("at most one pending release", clock.pending <= 1)
+        }
+        assertEquals(expectedSessions, sessions.size)
+        clock.advanceBy(grace)
+        assertFalse(c.isOpen)
+        assertTrue(sessions.all { it.released == 1 })
+        // Every warm session got the previous one's resume state.
+        sessions.drop(1).forEachIndexed { i, s -> assertEquals(i, s.resume?.from) }
     }
 
     @Test fun nothingOpensWithoutASurfaceOrWhileHidden() {
         c.visibilityChanged(true)
-        assertTrue(sessions.isEmpty())          // visible but no surface yet
+        assertTrue(sessions.isEmpty())                    // visible but no surface yet
         c.visibilityChanged(false)
         c.surfaceChanged(1080, 2400)
-        assertTrue(sessions.isEmpty())          // surface but hidden
+        assertTrue(sessions.isEmpty())                    // surface but hidden
         c.visibilityChanged(true)
         assertEquals(1, sessions.size)
     }
 
-    @Test fun flappingNeverLeaksOrDoubleCreates() {
-        c.surfaceChanged(1080, 2400)
-        repeat(50) {
-            c.visibilityChanged(true)
-            c.visibilityChanged(true)   // duplicate visible: no second session
-            c.visibilityChanged(false)
-            c.visibilityChanged(false)  // duplicate hidden: no double release
-            assertNoLeaks()
-        }
-        assertEquals(50, sessions.size)
-        assertTrue(sessions.all { it.released == 1 })
-        assertFalse(c.isOpen)
-    }
-
-    @Test fun surfaceDestroyedReleasesAndComesBack() {
+    @Test fun surfaceDestroyedReleasesImmediately() {
+        show()
+        c.visibilityChanged(false)
+        c.surfaceDestroyed()                              // no waiting: the surface is going away
+        assertEquals(1, sessions[0].released)
+        assertEquals(0, clock.pending)
         c.surfaceChanged(1080, 2400)
         c.visibilityChanged(true)
+        assertEquals(2, sessions.size)
+        assertEquals(0, sessions[1].resume?.from)         // still resumes where it was
+        assertNoLeaks()
+    }
+
+    @Test fun newSurfaceWhileVisibleComesBack() {
+        show()
         c.surfaceDestroyed()
-        assertEquals(1, sessions[0].released)
-        c.surfaceChanged(1080, 2400)          // new surface while still visible
+        c.surfaceChanged(1080, 2400)
         assertEquals(2, sessions.size)
         assertEquals(true, sessions[1].live)
         assertNoLeaks()
     }
 
     @Test fun resizeGoesToTheOpenSession() {
-        c.surfaceChanged(1080, 2400)
-        c.visibilityChanged(true)
+        show()
         c.surfaceChanged(2400, 1080)
         assertEquals(1, sessions.size)
         assertEquals(2400 to 1080, sessions[0].size)
     }
 
     @Test fun destroyReleasesAndStaysClosed() {
-        c.surfaceChanged(1080, 2400)
-        c.visibilityChanged(true)
+        show()
+        c.visibilityChanged(false)
         c.destroy()
         assertEquals(1, sessions[0].released)
+        assertEquals(0, clock.pending)
         c.visibilityChanged(true)
         c.surfaceChanged(1080, 2400)
         assertEquals(1, sessions.size)
@@ -102,52 +188,45 @@ class WallpaperControllerTest {
 
     @Test fun stillDecisionNeverDecodes() {
         decision = Show.Still
-        c.surfaceChanged(1080, 2400)
-        c.visibilityChanged(true)
+        show()
         assertEquals(false, sessions[0].live)
-        decision = Show.Live                   // e.g. unlocked
+        decision = Show.Live
         c.refresh()
         assertEquals(true, sessions[0].live)
     }
 
     @Test fun reloadsChangedEditOnNextVisible() {
-        c.surfaceChanged(1080, 2400)
-        c.visibilityChanged(true)
-        c.visibilityChanged(false)
-        c.visibilityChanged(true)
-        assertEquals(2, sessions.size)          // hidden always releases; same config reopens
-        config = "edit-2"                      // the user edited while the app was open
-        c.visibilityChanged(true)              // still visible + changed config → rebuilt now
+        show()
+        config = "edit-2"                                 // edited while the app was open
+        c.visibilityChanged(true)                         // still visible + changed config → rebuilt now
         assertEquals("edit-2", open.single().config)
         assertNoLeaks()
     }
 
     @Test fun doubleTapTogglesStillAndLive() {
-        assertFalse(c.doubleTap())             // nothing showing: ignored
-        c.surfaceChanged(1080, 2400)
-        c.visibilityChanged(true)
+        assertFalse(c.doubleTap())                        // nothing showing: ignored
+        show()
         assertTrue(c.doubleTap())
         assertEquals(false, sessions[0].live)
         assertTrue(c.doubleTap())
         assertEquals(true, sessions[0].live)
-        assertEquals(1, sessions.size)         // toggling never rebuilds
+        c.visibilityChanged(false)
+        assertFalse(c.doubleTap())                        // hidden (grace window): ignored
+        assertEquals(1, sessions.size)                    // toggling never rebuilds
     }
 
     @Test fun lostSurfaceRebuildsOncePerShowing() {
-        c.surfaceChanged(1080, 2400)
-        c.visibilityChanged(true)
+        show()
         assertTrue(c.sessionLost(sessions[0]))
         assertEquals(2, sessions.size)
         assertEquals(1, sessions[0].released)
         assertEquals(true, sessions[1].live)
-        // Lost again in the same showing: released, not rebuilt (no loop).
-        assertFalse(c.sessionLost(sessions[1]))
+        assertFalse(c.sessionLost(sessions[1]))           // again in the same showing: released, no loop
         assertEquals(2, sessions.size)
         assertFalse(c.isOpen)
         assertNoLeaks()
-        // Next showing gets a fresh session and a fresh rebuild allowance.
         c.visibilityChanged(false)
-        c.visibilityChanged(true)
+        c.visibilityChanged(true)                         // next showing: fresh allowance
         assertEquals(3, sessions.size)
         assertTrue(c.sessionLost(sessions[2]))
         assertEquals(4, sessions.size)
@@ -155,13 +234,13 @@ class WallpaperControllerTest {
     }
 
     @Test fun staleLossReportIsIgnored() {
-        c.surfaceChanged(1080, 2400)
-        c.visibilityChanged(true)
+        show()
         val old = sessions[0]
         c.visibilityChanged(false)
+        clock.advanceBy(grace)
         c.visibilityChanged(true)
-        assertFalse(c.sessionLost(old))        // that session is already gone
+        assertFalse(c.sessionLost(old))                   // that session is already gone
         assertEquals(2, sessions.size)
-        assertTrue(c.isOpen)
+        assertSame(sessions[1], open.single())
     }
 }

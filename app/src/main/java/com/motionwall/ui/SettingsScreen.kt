@@ -34,7 +34,14 @@ private const val MAX_DIM = 0.6f
 
 /** Settings: four groups of cards on the field, plus live Performance numbers. Changes save immediately. */
 @Composable
-fun SettingsScreen(settings: AppSettings, onChange: (AppSettings) -> Unit, onMenu: () -> Unit, live: Live? = null) {
+fun SettingsScreen(
+    settings: AppSettings,
+    onChange: (AppSettings) -> Unit,
+    onMenu: () -> Unit,
+    live: Live? = null,
+    onChooseLockImage: () -> Unit = {},
+    onUseVideoFrame: () -> Unit = {},
+) {
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.padding(horizontal = 8.dp)) { TopBar("Settings", onMenu = onMenu) }
         Column(
@@ -111,10 +118,22 @@ fun SettingsScreen(settings: AppSettings, onChange: (AppSettings) -> Unit, onMen
                 )
                 Spacer(Modifier.height(6.dp))
                 BasicText(
-                    if (settings.lockScreen) "Plays on the lock screen too, which uses a little more battery."
-                    else "On the lock screen it shows a still frame and doesn't decode.",
+                    when {
+                        settings.lockScreen -> "Plays on the lock screen too, which uses a little more battery."
+                        settings.lockImageCustom -> "The lock screen shows your picture. Nothing plays there."
+                        else -> "The lock screen shows a still frame of your video, framed the same way. Nothing plays there."
+                    },
                     style = Type.label.copy(color = Navy62),
                 )
+                if (!settings.lockScreen) {
+                    Spacer(Modifier.height(12.dp))
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Pill("Choose lock screen image", PillStyle.Frost, onChooseLockImage, compact = true)
+                        if (settings.lockImageCustom) {
+                            Pill("Use a frame from the video", PillStyle.Frost, onUseVideoFrame, compact = true)
+                        }
+                    }
+                }
                 HairlineDivider(Modifier.padding(top = 16.dp, bottom = 6.dp))
                 SettingRow("Pause on low battery", "Shows a still frame when battery saver is on or the battery is at 15% or less.") {
                     Toggle(settings.pauseOnLowBattery, { onChange(settings.copy(pauseOnLowBattery = it)) }, "Pause on low battery")

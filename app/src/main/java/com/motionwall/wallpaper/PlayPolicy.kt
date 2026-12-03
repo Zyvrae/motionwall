@@ -4,16 +4,17 @@ package com.motionwall.wallpaper
 enum class Show { Live, Still }
 
 /** Why the wallpaper shows its still instead of video. */
-enum class StillReason { NoVideo, UserPaused, LockScreen, PowerSave, LowBattery }
+enum class StillReason { NoVideo, UserPaused, PowerSave, LowBattery }
 
-/** Everything the "should it play?" decision depends on, read when it's needed (no receivers). */
+/**
+ * Everything the "should it play?" decision depends on, read when it's needed
+ * (no receivers). There is no lock-screen rule: the engine plays wherever the
+ * system shows it. "Home only" is done by giving the lock screen its own static
+ * image ([LockScreen]), so the engine simply isn't visible there.
+ */
 data class Conditions(
     /** A saved, readable video exists. */
     val hasVideo: Boolean,
-    /** KeyguardManager.isKeyguardLocked. */
-    val keyguardLocked: Boolean,
-    /** Settings → Where it plays: Home and lock. */
-    val playOnLockScreen: Boolean,
     /** Settings → Pause on low battery. */
     val pauseOnLowBattery: Boolean,
     /** From the sticky ACTION_BATTERY_CHANGED intent ([PlayPolicy.isBatteryLow]). */
@@ -22,6 +23,16 @@ data class Conditions(
     val powerSave: Boolean,
     /** Double-tapped to pause (only counts while Double-tap to pause is on). */
     val userPaused: Boolean,
+)
+
+/** Where the wallpaper actually plays, for the Current-wallpaper card. */
+data class Placement(
+    /** motionwall is the home-screen live wallpaper. */
+    val active: Boolean,
+    /** Settings → Where it plays = Home and lock. */
+    val wantsLock: Boolean,
+    /** The lock screen shows motionwall (null = can't tell on this Android version). */
+    val lockShowsUs: Boolean?,
 )
 
 /**
@@ -39,26 +50,24 @@ object PlayPolicy {
     fun reason(c: Conditions): StillReason? = when {
         !c.hasVideo -> StillReason.NoVideo
         c.userPaused -> StillReason.UserPaused
-        c.keyguardLocked && !c.playOnLockScreen -> StillReason.LockScreen
         c.pauseOnLowBattery && c.powerSave -> StillReason.PowerSave
         c.pauseOnLowBattery && c.batteryLow -> StillReason.LowBattery
         else -> null
     }
 
-    /**
-     * One-line status for the Current-wallpaper card, from the app's point of
-     * view (the phone is unlocked while you look at it): why it's paused, or
-     * where it plays. [active] = motionwall is the current live wallpaper.
-     */
-    fun cardStatus(c: Conditions, active: Boolean): String = when {
-        !active -> "Not set as your wallpaper yet"
-        else -> when (reason(c.copy(keyguardLocked = false))) {
+    /** One-line status for the Current-wallpaper card: why it's paused, or where it plays. */
+    fun cardStatus(c: Conditions, p: Placement): String = when {
+        !p.active -> "Not set as your wallpaper yet"
+        else -> when (reason(c)) {
             StillReason.UserPaused -> "Paused · double-tap the home screen to play"
             StillReason.PowerSave -> "Paused · battery saver"
             StillReason.LowBattery -> "Paused · low battery"
             StillReason.NoVideo -> "Paused · video not available"
-            else -> if (c.playOnLockScreen) "Playing · home and lock screen"
-            else "Home only · lock screen shows a still frame"
+            null -> when {
+                !p.wantsLock -> "Playing on your home screen · lock screen shows a still image"
+                p.lockShowsUs == false -> "Playing on your home screen · set it on the lock screen too"
+                else -> "Playing on your home and lock screen"
+            }
         }
     }
 

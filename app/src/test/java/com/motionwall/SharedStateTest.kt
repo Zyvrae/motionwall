@@ -18,7 +18,8 @@ class SharedStateTest {
         val e = Edit("content://media/external/video/42", zoom = 0.8f, offsetX = 0.1f, rotation = 90,
             trimStartMs = 1200, trimEndMs = 9400, speed = 0.75f, muted = false, stretch = true)
         val s = AppSettings(fitMode = FitMode.Stretch, blur = 0.3f, backgroundDim = 0.1f, wallpaperDim = 0.2f,
-            defaultSpeed = 1.5f, loopWhole = true, doubleTapToPause = true, lockScreen = true, pauseOnLowBattery = false)
+            defaultSpeed = 1.5f, loopWhole = true, doubleTapToPause = true, lockScreen = true, pauseOnLowBattery = false,
+            lockImageCustom = true)
         assertEquals(SharedConfig.Snapshot(e, s), SharedConfig.decode(SharedConfig.encode(e, s)))
         assertEquals(SharedConfig.Snapshot(null, s), SharedConfig.decode(SharedConfig.encode(null, s)))
     }
@@ -35,6 +36,7 @@ class SharedStateTest {
         for (st in listOf(
             WallpaperStatus.Status(WallpaperStatus.State.Live, null, false),
             WallpaperStatus.Status(WallpaperStatus.State.Still, StillReason.PowerSave, true),
+            WallpaperStatus.Status(WallpaperStatus.State.Paused, null, false),
             WallpaperStatus.Status(WallpaperStatus.State.Released, null, true),
         )) assertEquals(st, WallpaperStatus.decode(WallpaperStatus.encode(st)))
         assertNull(WallpaperStatus.decode("???"))
@@ -57,6 +59,31 @@ class SharedStateTest {
         assertNull(Diagnostics.parseVmRssKb("Name:\tx\nVmSize:\t1 kB"))     // kernel thread: no VmRSS
         assertNull(Diagnostics.parseVmRssKb("VmRSS:\tlots kB"))
         assertNull(Diagnostics.parseVmRssKb(""))
+    }
+
+    @Test fun pssParsing() {
+        val rollup = """
+            12c00000-7ffd1000 ---p 00000000 00:00 0                                  [rollup]
+            Rss:              101132 kB
+            Pss:               47310 kB
+            Pss_Anon:          20480 kB
+            Pss_File:          26830 kB
+            Shared_Clean:      52000 kB
+        """.trimIndent()
+        assertEquals(47310L, Diagnostics.parsePssKb(rollup))   // "Pss:", not Pss_Anon / Pss_File
+        assertNull(Diagnostics.parsePssKb("Rss: 1 kB\nPss_Anon: 2 kB"))
+        assertNull(Diagnostics.parsePssKb(""))
+    }
+
+    @Test fun motionwallTotalIsAppPlusWallpaper() {
+        val d = Diagnostics(
+            appKb = 60_000, wallpaperKb = 34_000, javaHeapKb = 8_000, nativeHeapKb = 12_000,
+            wallpaper = WallpaperStatus.State.Live, deviceAvailKb = 1, deviceTotalKb = 2,
+        )
+        assertEquals(94_000L, d.motionwallKb)
+        assertEquals("92 MB", Diagnostics.mb(d.motionwallKb))
+        assertEquals(60_000L, d.copy(wallpaperKb = null).motionwallKb) // wallpaper not running
+        assertNull(d.copy(appKb = null).motionwallKb)
     }
 
     @Test fun megabytes() {

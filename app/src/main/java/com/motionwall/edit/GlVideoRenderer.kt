@@ -13,7 +13,6 @@ import android.opengl.GLES11Ext
 import android.opengl.GLES20
 import android.opengl.GLUtils
 import android.os.Handler
-import android.os.HandlerThread
 import android.os.Looper
 import android.util.Log
 import android.view.Surface
@@ -58,7 +57,18 @@ import java.util.concurrent.atomic.AtomicBoolean
  * still); the still's blurred fill is computed once and reused; nothing is
  * allocated per frame.
  *
- * All GL work happens on a private thread. Public methods are main-thread safe.
+ * Never shows an empty frame: nothing is presented (no eglSwapBuffers) until
+ * there is content (a resume frame, the still or a video frame), unless
+ * [presentEmpty] (the "no video" wallpaper, which is just the clear colour).
+ *
+ * Resume frame ([setCover]): a finished, full-screen picture of exactly what was
+ * on screen last time ([snapshot]). Drawn as-is until the first live frame, then
+ * cross-faded away, so coming back to the home screen looks continuous.
+ *
+ * All GL work for every renderer in the process runs on ONE shared thread
+ * ([GlThread]), so a renderer's teardown always finishes before the next one's
+ * setup starts: two sessions can never fight over the same surface.
+ * Public methods are main-thread safe.
  */
 class GlVideoRenderer(
     private val output: Surface,
@@ -68,14 +78,15 @@ class GlVideoRenderer(
     private val onFirstFrame: () -> Unit,
     /** The output can't be drawn to any more (setup failed, surface lost). Main thread, at most once. */
     private val onLost: (reason: String) -> Unit = {},
+    /** Present the bare clear colour when there's nothing else to draw (no-video wallpaper only). */
+    private val presentEmpty: Boolean = false,
 ) : SurfaceTexture.OnFrameAvailableListener {
 
     private data class State(
         val edit: Edit, val frame: RectF, val videoW: Int, val videoH: Int, val look: Look, val frameRadius: Float,
     )
 
-    private val thread = HandlerThread("motionwall-gl").apply { start() }
-    private val gl = Handler(thread.looper)
+    private val gl = GlThread.handler
     private val main = Handler(Looper.getMainLooper())
     private val renderQueued = AtomicBoolean(false)
 
@@ -87,6 +98,8 @@ class GlVideoRenderer(
     @Volatile var frameCount = 0L
         private set
     private val lostSent = AtomicBoolean(false)
+    /** Something has been presented to the output at least once. */
+    @Volatile private var presented = false
 
     // GL-thread only.
     private var display: EGLDisplay = EGL14.EGL_NO_DISPLAY
@@ -109,6 +122,13 @@ class GlVideoRenderer(
     private var stillH = 0
     /** Bumped on every still upload; part of the cached blur's key. */
     private var stillGen = 0
+    // Resume frame ("cover"): full-screen, drawn as-is, faded out once live frames arrive.
+    private var pendingCover: Bitmap? = null
+    private var coverTex = 0
+    private var coverAspect = 0f
+    /** uptime ms when the cross-fade to live started; 0 = not fading. */
+    private var coverFadeStart = 0L
+    private var coverProg = CoverProgram(0)
     // Source for the current draw: the live OES texture or the still.
     private var src = oes
     private var srcTarget = 0
@@ -150,13 +170,43 @@ class GlVideoRenderer(
         gl.post {
             if (released) return@post
             pendingStill = bitmap
-            if (bitmap == null && stillTex != 0 && eglSurface != EGL14.EGL_NO_SURFACE) {
+            if (bitmap == null && stillTex != 0 && makeCurrent()) {
                 GLES20.glDeleteTextures(1, intArrayOf(stillTex), 0)
                 stillTex = 0
             }
             uploadStill() // replaces any previous still texture
             render()
         }
+    }
+
+    /**
+     * A full-screen, already-framed picture to show first (the last frame from
+     * the previous session). Stays until a live frame arrives, then fades out.
+     */
+    fun setCover(bitmap: Bitmap?) {
+        gl.post {
+            if (released) return@post
+            pendingCover = bitmap
+            uploadCover()
+            render()
+        }
+    }
+
+    /**
+     * Exactly what's on screen now (cover, live frame or still, fully framed),
+     * at half the output size as RGB_565 (~1.3 MB for 1080x2400). Blocks the
+     * caller for at most [timeoutMs]; null if there's nothing to capture.
+     */
+    fun snapshot(timeoutMs: Long = 300): Bitmap? {
+        if (released) return null
+        var out: Bitmap? = null
+        val done = CountDownLatch(1)
+        gl.post {
+            try { out = capture() } catch (e: Exception) { Log.w(TAG, "snapshot failed: ${e.javaClass.simpleName}") }
+            done.countDown()
+        }
+        if (!done.await(timeoutMs, TimeUnit.MILLISECONDS)) Log.w(TAG, "snapshot timed out")
+        return out
     }
 
     /** Live video (once it has a frame) vs. the still. */
@@ -169,10 +219,25 @@ class GlVideoRenderer(
     /** The decoder went away: forget its last frame so the still shows until a new one arrives. */
     fun clearLive() {
         gl.post {
-            if (!hasFrame) return@post
+            // With nothing else to show, keep the last video frame (a frozen picture beats a blank one).
+            if (!hasFrame || (stillTex == 0 && coverTex == 0)) return@post
             hasFrame = false
             render()
         }
+    }
+
+    /** Render once into an offscreen surface (e.g. an ImageReader) and wait until it's presented. */
+    fun awaitPresented(timeoutMs: Long): Boolean {
+        val done = CountDownLatch(1)
+        val check = object : Runnable {
+            override fun run() {
+                if (presented || released) done.countDown() else gl.postDelayed(this, 10)
+            }
+        }
+        gl.post(check)
+        val ok = done.await(timeoutMs, TimeUnit.MILLISECONDS)
+        gl.removeCallbacks(check)
+        return ok && presented
     }
 
     /** Releases GL and the input surface. Blocks briefly so the output surface can be freed safely after. */
@@ -181,13 +246,14 @@ class GlVideoRenderer(
         released = true
         val done = CountDownLatch(1)
         gl.post { teardown(); done.countDown() }
+        // The shared GL thread runs teardowns and setups in order, so even if this
+        // times out, the next renderer's setup still waits for it.
         if (!done.await(500, TimeUnit.MILLISECONDS)) Log.w(TAG, "GL teardown still running after 500 ms")
-        thread.quitSafely()
     }
 
     override fun onFrameAvailable(st: SurfaceTexture) {
         // Delivered on the GL thread (listener registered with its handler).
-        if (released) return
+        if (released || !makeCurrent()) return
         try {
             st.updateTexImage()
             st.getTransformMatrix(stMatrix)
@@ -210,6 +276,18 @@ class GlVideoRenderer(
         Log.w(TAG, "renderer: $reason")
         if (!lostSent.compareAndSet(false, true)) return
         main.post { if (!released) onLost(reason) }
+    }
+
+    /** This renderer's context current on the shared GL thread (cheap when it already is). */
+    private fun makeCurrent(): Boolean {
+        if (eglSurface == EGL14.EGL_NO_SURFACE) return false
+        if (GlThread.current === this) return true
+        if (!EGL14.eglMakeCurrent(display, eglSurface, eglSurface, context)) {
+            lost("eglMakeCurrent failed (0x${Integer.toHexString(EGL14.eglGetError())})")
+            return false
+        }
+        GlThread.current = this
+        return true
     }
 
     // ---- Setup / teardown -----------------------------------------------------
@@ -266,13 +344,13 @@ class GlVideoRenderer(
         }
         if (attempt > 1) Log.w(TAG, "eglCreateWindowSurface succeeded on attempt $attempt")
         eglSurface = s
-        if (!EGL14.eglMakeCurrent(display, eglSurface, eglSurface, context)) {
-            return lost("eglMakeCurrent failed (0x${Integer.toHexString(EGL14.eglGetError())})")
-        }
+        GlThread.current = null
+        if (!makeCurrent()) return
 
         oes = VideoProgram(program(VS, FS_OES))
         still2d = VideoProgram(program(VS, FS_2D))
         blur = BlurProgram(program(VS, FS_BLUR))
+        coverProg = CoverProgram(program(VS, FS_COVER))
         src = oes
 
         val t = IntArray(1)
@@ -288,13 +366,36 @@ class GlVideoRenderer(
         val inp = Surface(st)
         inputSurface = inp
         uploadStill()
+        uploadCover()
         render()
         main.post { if (!released) onInputReady(inp) }
     }
 
+    private fun uploadCover() {
+        if (eglSurface == EGL14.EGL_NO_SURFACE || !makeCurrent()) return // uploaded once the surface exists
+        val bitmap = pendingCover
+        pendingCover = null
+        if (coverTex != 0) { GLES20.glDeleteTextures(1, intArrayOf(coverTex), 0); coverTex = 0 }
+        coverFadeStart = 0L
+        if (bitmap == null || bitmap.isRecycled) return
+        val t = IntArray(1)
+        GLES20.glGenTextures(1, t, 0)
+        coverTex = t[0]
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, coverTex)
+        texParams(GLES20.GL_TEXTURE_2D)
+        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D, 0, bitmap, 0)
+        coverAspect = bitmap.width.toFloat() / bitmap.height
+    }
+
+    private fun dropCover() {
+        if (coverTex != 0) GLES20.glDeleteTextures(1, intArrayOf(coverTex), 0)
+        coverTex = 0
+        coverFadeStart = 0L
+    }
+
     private fun uploadStill() {
         val bitmap = pendingStill ?: return
-        if (eglSurface == EGL14.EGL_NO_SURFACE) return // uploaded once the surface exists
+        if (eglSurface == EGL14.EGL_NO_SURFACE || !makeCurrent()) return // uploaded once the surface exists
         pendingStill = null
         if (bitmap.isRecycled) return
         if (stillTex != 0) GLES20.glDeleteTextures(1, intArrayOf(stillTex), 0)
@@ -311,17 +412,20 @@ class GlVideoRenderer(
 
     private fun teardown() {
         pendingStill = null
+        pendingCover = null
         if (display == EGL14.EGL_NO_DISPLAY) return
-        if (eglSurface != EGL14.EGL_NO_SURFACE) {
-            EGL14.eglMakeCurrent(display, eglSurface, eglSurface, context)
+        if (eglSurface != EGL14.EGL_NO_SURFACE && makeCurrent()) {
             GLES20.glDeleteTextures(1, intArrayOf(oesTex), 0)
             if (stillTex != 0) GLES20.glDeleteTextures(1, intArrayOf(stillTex), 0)
             stillTex = 0
+            dropCover()
             deleteFbos()
             GLES20.glDeleteProgram(oes.id)
             GLES20.glDeleteProgram(still2d.id)
             GLES20.glDeleteProgram(blur.id)
+            GLES20.glDeleteProgram(coverProg.id)
         }
+        if (GlThread.current === this) GlThread.current = null
         inputSurface?.release(); inputSurface = null
         input?.release(); input = null
         EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
@@ -370,16 +474,51 @@ class GlVideoRenderer(
         ).also { geo = it }
     }
 
+    /** Something real to show (anything but the bare clear colour)? */
+    private fun hasContent(): Boolean {
+        val st = state
+        return coverTex != 0 || (st != null && ((hasFrame && st.videoW > 0) || stillTex != 0))
+    }
+
     private fun render() {
         if (released || eglSurface == EGL14.EGL_NO_SURFACE) return
+        // Never present a frame without content: the system keeps showing whatever
+        // was there (or nothing) rather than a flash of the clear colour.
+        if (!presentEmpty && !hasContent()) return
+        if (!makeCurrent()) return
         EGL14.eglQuerySurface(display, eglSurface, EGL14.EGL_WIDTH, size, 0)
         EGL14.eglQuerySurface(display, eglSurface, EGL14.EGL_HEIGHT, size, 1)
         val outW = size[0]
         val outH = size[1]
         if (outW <= 0 || outH <= 0) return
 
-        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
-        GLES20.glViewport(0, 0, outW, outH)
+        val fading = draw(0, outW, outH, outW, outH)
+        if (!EGL14.eglSwapBuffers(display, eglSurface)) {
+            when (val err = EGL14.eglGetError()) {
+                EGL14.EGL_BAD_SURFACE, EGL14.EGL_BAD_NATIVE_WINDOW, EGL14.EGL_CONTEXT_LOST ->
+                    lost("eglSwapBuffers failed (0x${Integer.toHexString(err)})")
+                else -> Unit
+            }
+        }
+        presented = true
+        // Keep the cross-fade moving even if video frames arrive slowly (only while fading).
+        if (fading) requestRenderDelayed()
+
+        val st = state
+        if (hasFrame && st != null && !firstFrameSent) {
+            firstFrameSent = true
+            main.post { if (!released) onFirstFrame() }
+        }
+    }
+
+    /**
+     * Draw the current content into [fbo] (0 = the window) of [w] x [h] px, for an
+     * output of [outW] x [outH] (the geometry's space). Returns true while the
+     * resume frame is still fading out.
+     */
+    private fun draw(fbo: Int, w: Int, h: Int, outW: Int, outH: Int): Boolean {
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbo)
+        GLES20.glViewport(0, 0, w, h)
         GLES20.glClearColor(
             (clearColor shr 16 and 0xFF) / 255f, (clearColor shr 8 and 0xFF) / 255f,
             (clearColor and 0xFF) / 255f, (clearColor ushr 24) / 255f,
@@ -387,10 +526,16 @@ class GlVideoRenderer(
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
 
         val st = state
-        // Live frame when allowed and available, else the still (same framing), else just the clear colour.
+        // The video frame when live, or (frozen) when there's no still to stand in.
+        val liveNow = st != null && hasFrame && st.videoW > 0 && st.videoH > 0 && (live || stillTex == 0)
+        // A resume frame of a different shape (rotation) would be distorted: drop it.
+        if (coverTex != 0 && kotlin.math.abs(coverAspect - outW.toFloat() / outH) > 0.02f) dropCover()
+        val coverAlpha = coverAlpha(liveNow)
+        // Live frame when allowed and available, else the still (same framing).
+        // Fully covered by the resume frame → skip the framed draw entirely.
         val g: Geometry? = when {
-            st == null -> null
-            live && hasFrame && st.videoW > 0 && st.videoH > 0 -> {
+            st == null || coverAlpha >= 1f -> null
+            liveNow -> {
                 src = oes; srcTarget = GLES11Ext.GL_TEXTURE_EXTERNAL_OES; srcTex = oesTex; srcTexM = stMatrix
                 geometry(st, st.videoW, st.videoH, outW, outH)
             }
@@ -403,9 +548,9 @@ class GlVideoRenderer(
         if (g != null) {
             val s = g.state
             val keep = 1f - s.look.wallpaperDim.coerceIn(0f, 0.9f)
-            if (g.gaps) drawBlurredFill(g, outW, outH, keep)
-            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
-            GLES20.glViewport(0, 0, outW, outH)
+            if (g.gaps) drawBlurredFill(g, fbo, w, h, outW, keep)
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbo)
+            GLES20.glViewport(0, 0, w, h)
             if (g.gaps) {
                 // Premultiplied alpha: the feathered edges blend into the blur.
                 GLES20.glEnable(GLES20.GL_BLEND)
@@ -416,17 +561,81 @@ class GlVideoRenderer(
                 drawVideo(g.ndc, dim = keep)
             }
         }
-        if (!EGL14.eglSwapBuffers(display, eglSurface)) {
-            when (val err = EGL14.eglGetError()) {
-                EGL14.EGL_BAD_SURFACE, EGL14.EGL_BAD_NATIVE_WINDOW, EGL14.EGL_CONTEXT_LOST ->
-                    lost("eglSwapBuffers failed (0x${Integer.toHexString(err)})")
-                else -> Unit
-            }
-        }
+        if (coverAlpha > 0f) drawCover(coverAlpha)
+        return coverAlpha > 0f && coverFadeStart != 0L
+    }
 
-        if (hasFrame && st != null && !firstFrameSent) {
-            firstFrameSent = true
-            main.post { if (!released) onFirstFrame() }
+    /** 1 until live frames arrive, then fades to 0 over [COVER_FADE_MS]; drops the cover after. */
+    private fun coverAlpha(liveNow: Boolean): Float {
+        if (coverTex == 0) return 0f
+        if (!liveNow) { coverFadeStart = 0L; return 1f }
+        val now = android.os.SystemClock.uptimeMillis()
+        if (coverFadeStart == 0L) coverFadeStart = now
+        val a = 1f - (now - coverFadeStart).toFloat() / COVER_FADE_MS
+        if (a <= 0f) { dropCover(); return 0f }
+        return a
+    }
+
+    private fun drawCover(alpha: Float) {
+        loadNdcQuad(FULL_NDC, QUAD_UV)
+        val p = coverProg
+        GLES20.glEnable(GLES20.GL_BLEND)
+        GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+        GLES20.glUseProgram(p.id)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, coverTex)
+        GLES20.glUniform1i(p.uTex, 0)
+        GLES20.glUniformMatrix4fv(p.uTexM, 1, false, FLIP_Y, 0)
+        GLES20.glUniform1f(p.uAlpha, alpha)
+        drawQuad(p.aPos, p.aTex)
+        GLES20.glDisable(GLES20.GL_BLEND)
+    }
+
+    private fun requestRenderDelayed() {
+        if (renderQueued.compareAndSet(false, true)) {
+            gl.postDelayed({ renderQueued.set(false); render() }, 16)
+        }
+    }
+
+    /** GL thread: draw the current content at half size offscreen and read it back. */
+    private fun capture(): Bitmap? {
+        if (released || !hasContent() || !makeCurrent()) return null
+        EGL14.eglQuerySurface(display, eglSurface, EGL14.EGL_WIDTH, size, 0)
+        EGL14.eglQuerySurface(display, eglSurface, EGL14.EGL_HEIGHT, size, 1)
+        val outW = size[0]
+        val outH = size[1]
+        if (outW <= 0 || outH <= 0) return null
+        val w = (outW / 2).coerceAtLeast(1)
+        val h = (outH / 2).coerceAtLeast(1)
+        val fb = IntArray(1)
+        val tex = IntArray(1)
+        GLES20.glGenFramebuffers(1, fb, 0)
+        GLES20.glGenTextures(1, tex, 0)
+        try {
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tex[0])
+            texParams(GLES20.GL_TEXTURE_2D)
+            GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, w, h, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null)
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fb[0])
+            GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, tex[0], 0)
+            val fadeStart = coverFadeStart
+            draw(fb[0], w, h, outW, outH)
+            coverFadeStart = fadeStart
+            val buf = ByteBuffer.allocateDirect(w * h * 4).order(ByteOrder.nativeOrder())
+            GLES20.glReadPixels(0, 0, w, h, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf)
+            val rgba = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            buf.rewind()
+            rgba.copyPixelsFromBuffer(buf)
+            // glReadPixels is bottom-up: flip while converting to RGB_565 (half the memory).
+            val out = Bitmap.createBitmap(w, h, Bitmap.Config.RGB_565)
+            val c = android.graphics.Canvas(out)
+            c.scale(1f, -1f, w / 2f, h / 2f)
+            c.drawBitmap(rgba, 0f, 0f, null)
+            rgba.recycle()
+            return out
+        } finally {
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+            GLES20.glDeleteFramebuffers(1, fb, 0)
+            GLES20.glDeleteTextures(1, tex, 0)
         }
     }
 
@@ -487,7 +696,8 @@ class GlVideoRenderer(
         drawQuad(p.aPos, p.aTex)
     }
 
-    private fun drawBlurredFill(g: Geometry, outW: Int, outH: Int, keep: Float) {
+    /** The blurred fill into [target] ([w] x [h]); [outW] is the geometry's width (clip scale). */
+    private fun drawBlurredFill(g: Geometry, target: Int, w: Int, h: Int, outW: Int, keep: Float) {
         val s = g.state
         // Small buffer: 1/8 of the output, which is where the softness comes from.
         val bw = g.bw
@@ -516,15 +726,16 @@ class GlVideoRenderer(
 
         // 3. Stretch over the output, dimmed, with a soft vignette, clipped to the
         //    frame's rounded rect (the whole output in preview / wallpaper).
-        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
-        GLES20.glViewport(0, 0, outW, outH)
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, target)
+        GLES20.glViewport(0, 0, w, h)
         loadNdcQuad(FULL_NDC, QUAD_UV)
         val dim = (1f - s.look.backgroundDim.coerceIn(0f, 0.9f)) * keep
         useBlur(fboTex[0], 0f, 0f, dim, vignette = 0.35f)
         val f = s.frame
+        val k = w.toFloat() / outW // < 1 when capturing at reduced size
         // gl_FragCoord is bottom-up; flip the frame into that space.
-        GLES20.glUniform4f(blur.uClip, f.left, outH - f.bottom, f.right, outH - f.top)
-        GLES20.glUniform1f(blur.uClipR, s.frameRadius)
+        GLES20.glUniform4f(blur.uClip, f.left * k, h - f.bottom * k, f.right * k, h - f.top * k)
+        GLES20.glUniform1f(blur.uClipR, s.frameRadius * k)
         drawQuad(blur.aPos, blur.aTex)
     }
 
@@ -641,6 +852,14 @@ class GlVideoRenderer(
         val uEdges = loc(id, "uEdges")
     }
 
+    private class CoverProgram(val id: Int) {
+        val aPos = if (id == 0) -1 else GLES20.glGetAttribLocation(id, "aPos")
+        val aTex = if (id == 0) -1 else GLES20.glGetAttribLocation(id, "aTex")
+        val uTex = loc(id, "uTex")
+        val uTexM = loc(id, "uTexM")
+        val uAlpha = loc(id, "uAlpha")
+    }
+
     private class BlurProgram(val id: Int) {
         val aPos = if (id == 0) -1 else GLES20.glGetAttribLocation(id, "aPos")
         val aTex = if (id == 0) -1 else GLES20.glGetAttribLocation(id, "aTex")
@@ -657,6 +876,8 @@ class GlVideoRenderer(
         const val TAG = "motionwall"
         const val SURFACE_ATTEMPTS = 10
         const val SURFACE_RETRY_MS = 50L
+        /** Resume frame → live video cross-fade. */
+        const val COVER_FADE_MS = 220L
 
         fun loc(program: Int, name: String) = if (program == 0) -1 else GLES20.glGetUniformLocation(program, name)
 
@@ -714,6 +935,17 @@ class GlVideoRenderer(
         val FS_2D = FS_OES
             .replace("#extension GL_OES_EGL_image_external : require", "")
             .replace("samplerExternalOES", "sampler2D")
+
+        /** The resume frame: drawn as-is, premultiplied by its fade alpha. */
+        const val FS_COVER = """
+            precision mediump float;
+            varying vec2 vTex;
+            uniform sampler2D uTex;
+            uniform float uAlpha;
+            void main() {
+                gl_FragColor = vec4(texture2D(uTex, vTex).rgb, 1.0) * uAlpha;
+            }
+        """
 
         // 9-tap gaussian using linear sampling (5 fetches). uStep = 0 → plain copy.
         // uVig > 0 darkens softly toward the edges (only on the final composite).

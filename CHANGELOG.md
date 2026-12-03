@@ -13,44 +13,70 @@ Keep a Changelog; this project follows Semantic Versioning.
   falls back to the live-wallpaper list (with a hint) where that's ignored (e.g. HyperOS);
   if motionwall is already the wallpaper it just saves ("Wallpaper updated").
 - Still frame: the first trimmed frame is cached once per edit and drawn instantly
-  through the same pipeline, then swapped for live video, so there's no black flash
-- Service-only settings now work: home only (still while locked, no decoding),
-  pause on low battery / battery saver (read when becoming visible, no receiver),
+  through the same pipeline on a cold start, then cross-faded to live video
+- Seamless resume: before the wallpaper lets go of its player it keeps the last frame
+  (half size, RGB_565, ~1–2 MB in memory) and the position; the next time it's shown it
+  draws that frame at once, starts the decoder at the same spot (fast key-frame seek) and
+  cross-fades to it
+- Where it plays, done with the system's own lock-screen wallpaper (`SET_WALLPAPER`):
+  - Home screen (default): the lock screen gets a still image via
+    `WallpaperManager.setBitmap(…, FLAG_LOCK)`: a full-resolution frame of the video,
+    framed exactly like the wallpaper by the same renderer (blur fill and dim included),
+    re-rendered when the edit or look changes. Settings → "Choose lock screen image"
+    uses a photo instead (centre-cropped to the screen)
+  - Home and lock: the still image is removed so the lock screen follows home; if the
+    system still shows something else there (checked with `getWallpaperInfo(FLAG_LOCK)`
+    on Android 14+), the system wallpaper screen opens with a hint to pick "Home and
+    lock screen"
+- Pause on low battery / battery saver (read when becoming visible, no receiver) and
   double-tap to pause
+- Frame-rate matching: on Android 11+ the wallpaper surface asks for the video's frame
+  rate (`Surface.setFrameRate`, fixed source), so 90/120 Hz screens show it evenly
 - Edits and settings reload on the wallpaper's next visible; no re-apply needed
 - Wallpaper picker entry: thumbnail, description, settings → app
-- Live RAM display: a small pill on Landing ("RAM · app … · wallpaper …") and a
-  Performance group in Settings (app and wallpaper RAM, Java and native heap,
-  wallpaper state Live / Still / Released, the phone's available RAM). Measured from
-  /proc/<pid>/status (VmRSS) once a second, only while that screen is open
-- The Current-wallpaper card says why the wallpaper is still: "Paused · battery
-  saver", "Paused · low battery", "Home only · lock screen shows a still frame"
-- Unit tests for the play decision, the release-on-hidden lifecycle, retry/backoff,
-  stall detection, the keyguard re-check schedule, VmRSS parsing and the shared config
+- Live RAM display: the headline is motionwall's own memory, app + wallpaper process
+  together ("motionwall · 92 MB" pill on Landing, "motionwall uses 92 MB" in Settings →
+  Performance) with a breakdown (app, wallpaper, Java heap, native heap), the wallpaper's
+  state (Live / Still / Paused / Released) and the phone's free RAM as a small line.
+  Measured as PSS from /proc/<pid>/smaps_rollup (falls back to VmRSS), so shared pages
+  aren't counted twice; once a second, only while that screen is open
+- The Current-wallpaper card says why the wallpaper is still ("Paused · battery
+  saver", "Paused · low battery", "Paused · double-tap the home screen to play") or
+  where it plays ("Playing on your home screen · lock screen shows a still image",
+  "Playing on your home and lock screen", "… · set it on the lock screen too")
+- Unit tests for the play decision, the lifecycle (grace-period release, cancel on a
+  quick return, resume hand-off, a 500-step show/hide storm), clip/resume math,
+  retry/backoff, stall detection, PSS/VmRSS parsing and the shared config
 
 ### Changed
-- Battery: the decoder and GL/EGL are fully released when the wallpaper is hidden,
-  its surface is destroyed or the engine dies. No wake locks, background work or
-  receivers while hidden.
-- Settings copy explains the lock-screen and low-battery rules and notes that some
+- Playback is Media3 ExoPlayer (core module only) instead of MediaPlayer, feeding the
+  same OpenGL renderer. Trim loop = `ClippingMediaSource` + repeat-one (near-seamless;
+  the manual seek loop is gone), speed = `PlaybackParameters`, and when muted or in the
+  wallpaper the audio track is disabled so audio isn't decoded at all
+- Battery: hidden → paused at once, then decoder and GL/EGL fully released 1.5 s later
+  (a quick return just resumes). Surface destroyed or engine dead → released at once.
+  No wake locks, background work or receivers while hidden.
+- All GL work for every renderer runs on one shared thread, in order, so a new session
+  can never overlap one that is still letting go of the surface
+- Nothing is ever shown without content: no buffer is presented until a still or a
+  video frame is ready, and the wallpaper's clear colour is black
+- Settings copy explains where it plays and the low-battery rule and notes that some
   launchers (HyperOS) use double-tap to lock the screen
 - The wallpaper runs in its own process (`:wallpaper`), so it never holds the app's UI
   in memory and the app can be closed fully. The app publishes the edit + settings to a
   small file (written atomically) that the wallpaper reads each time it's shown.
-- Trim loop: one timer per pass, due at the trim end ((end − position) / speed) and
-  re-armed after each seek, instead of a 30 ms poll for as long as the player existed;
-  never armed for untrimmed videos
 - Renderer: redraws only when something changed; the still frame's blurred fill is
   computed once and reused (same quality); no per-frame allocations or uniform lookups
 
 ### Fixed
-- "Sometimes stuck when the screen turns on": the wallpaper now heals itself, and logs
-  each recovery (`adb logcat -s motionwall`):
-  - Keyguard handoff: while still only because of the lock screen, the decision is
-    re-run at 200 / 600 / 1200 / 2500 ms as well as on unlock, so a missed unlock
-    broadcast (HyperOS can flap visibility mid-unlock) can't leave it frozen
-  - Decoder errors are no longer swallowed: the player is released and restarted from the
-    trim start with backoff (300 ms, 1 s, 3 s; reset after a frame). Also restarted when
+- Blue flash on screen-on, a delay and "cut" on unlock, stuck after rapid on/off, a
+  stuck lock screen and choppy playback (device test): fixed by the resume frame, the
+  grace-period release, the single GL thread, no empty presents, ExoPlayer and
+  frame-rate matching above. The keyguard-based "still while locked" logic is gone:
+  the engine plays wherever the system shows it
+- The wallpaper heals itself, and logs each recovery (`adb logcat -s motionwall`):
+  - Decoder errors are no longer swallowed: the player is released and restarted where
+    it was with backoff (300 ms, 1 s, 3 s; reset after a frame). Also restarted when
     prepare takes over 4 s or no new frame arrives for 3 s while playing
   - EGL: creating the window surface is retried (10 × 50 ms) while a previous owner lets
     go of it; a lost surface (bad surface / native window, context lost) rebuilds the

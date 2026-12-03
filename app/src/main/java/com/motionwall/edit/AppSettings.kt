@@ -28,6 +28,8 @@ data class AppSettings(
     // Where it plays
     val lockScreen: Boolean = false,
     val pauseOnLowBattery: Boolean = true,
+    /** Home only: the lock screen shows a picture the user chose instead of a frame of the video. */
+    val lockImageCustom: Boolean = false,
 ) {
     /** Renderer look for a wallpaper-like surface (preview, landing hero, wallpaper). */
     fun look(includeWallpaperDim: Boolean = true) = Look(
@@ -56,6 +58,7 @@ class SettingsStore(context: Context) {
             doubleTapToPause = prefs.getBoolean("doubleTap", d.doubleTapToPause),
             lockScreen = prefs.getBoolean("lock", d.lockScreen),
             pauseOnLowBattery = prefs.getBoolean("lowBattery", d.pauseOnLowBattery),
+            lockImageCustom = prefs.getBoolean("lockCustom", d.lockImageCustom),
         )
     }
 
@@ -70,6 +73,7 @@ class SettingsStore(context: Context) {
             .putBoolean("doubleTap", s.doubleTapToPause)
             .putBoolean("lock", s.lockScreen)
             .putBoolean("lowBattery", s.pauseOnLowBattery)
+            .putBoolean("lockCustom", s.lockImageCustom)
             .apply()
         // Coalesced off-thread write, so a slider drag stays cheap.
         SharedConfig.publish(app, EditStore(app).saved(), s)

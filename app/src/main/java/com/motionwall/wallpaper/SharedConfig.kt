@@ -33,6 +33,7 @@ object SharedConfig {
         appendLine("doubleTap=${s.doubleTapToPause}")
         appendLine("lock=${s.lockScreen}")
         appendLine("lowBattery=${s.pauseOnLowBattery}")
+        appendLine("lockCustom=${s.lockImageCustom}")
         // A URI can't hold a raw tab or newline, so the edit's lines fit on one.
         if (edit != null) appendLine("edit=" + edit.encode().replace('\n', '\t'))
     }
@@ -58,6 +59,7 @@ object SharedConfig {
             doubleTapToPause = b("doubleTap", d.doubleTapToPause),
             lockScreen = b("lock", d.lockScreen),
             pauseOnLowBattery = b("lowBattery", d.pauseOnLowBattery),
+            lockImageCustom = b("lockCustom", d.lockImageCustom),
         )
         return Snapshot(Edit.decode(kv["edit"]?.replace('\t', '\n')), settings)
     }
@@ -121,7 +123,8 @@ object SharedConfig {
 object WallpaperStatus {
     private const val FILE = "wallpaper.status"
 
-    enum class State { Live, Still, Released }
+    /** Paused = hidden, inside the grace period before the full release. */
+    enum class State { Live, Still, Paused, Released }
 
     data class Status(val state: State, val reason: StillReason?, val userPaused: Boolean)
 

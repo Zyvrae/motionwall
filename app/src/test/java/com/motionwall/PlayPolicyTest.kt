@@ -1,6 +1,7 @@
 package com.motionwall
 
 import com.motionwall.wallpaper.Conditions
+import com.motionwall.wallpaper.Placement
 import com.motionwall.wallpaper.PlayPolicy
 import com.motionwall.wallpaper.Show
 import com.motionwall.wallpaper.StillReason
@@ -9,20 +10,17 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+/** The play decision has no lock-screen rule: it plays wherever the system shows it. */
 class PlayPolicyTest {
     private val ok = Conditions(
-        hasVideo = true, keyguardLocked = false, playOnLockScreen = false, pauseOnLowBattery = true,
-        batteryLow = false, powerSave = false, userPaused = false,
+        hasVideo = true, pauseOnLowBattery = true, batteryLow = false, powerSave = false, userPaused = false,
     )
+    private val homeOnly = Placement(active = true, wantsLock = false, lockShowsUs = null)
+    private val homeAndLock = Placement(active = true, wantsLock = true, lockShowsUs = true)
 
     @Test fun playsWhenNothingStopsIt() = assertEquals(Show.Live, PlayPolicy.decide(ok))
 
     @Test fun noVideoShowsStill() = assertEquals(Show.Still, PlayPolicy.decide(ok.copy(hasVideo = false)))
-
-    @Test fun homeOnlyIsStillWhileLocked() {
-        assertEquals(Show.Still, PlayPolicy.decide(ok.copy(keyguardLocked = true)))
-        assertEquals(Show.Live, PlayPolicy.decide(ok.copy(keyguardLocked = true, playOnLockScreen = true)))
-    }
 
     @Test fun lowBatteryOrSaverIsStillOnlyWhenEnabled() {
         assertEquals(Show.Still, PlayPolicy.decide(ok.copy(batteryLow = true)))
@@ -30,8 +28,7 @@ class PlayPolicyTest {
         assertEquals(Show.Live, PlayPolicy.decide(ok.copy(batteryLow = true, powerSave = true, pauseOnLowBattery = false)))
     }
 
-    @Test fun userPauseWins() =
-        assertEquals(Show.Still, PlayPolicy.decide(ok.copy(userPaused = true, playOnLockScreen = true)))
+    @Test fun userPauseStops() = assertEquals(Show.Still, PlayPolicy.decide(ok.copy(userPaused = true)))
 
     @Test fun batteryThreshold() {
         assertTrue(PlayPolicy.isBatteryLow(15, 100, plugged = false))
@@ -44,19 +41,27 @@ class PlayPolicyTest {
     @Test fun reasonsInPriorityOrder() {
         assertEquals(null, PlayPolicy.reason(ok))
         assertEquals(StillReason.NoVideo, PlayPolicy.reason(ok.copy(hasVideo = false, userPaused = true)))
-        assertEquals(StillReason.UserPaused, PlayPolicy.reason(ok.copy(userPaused = true, keyguardLocked = true)))
-        assertEquals(StillReason.LockScreen, PlayPolicy.reason(ok.copy(keyguardLocked = true, powerSave = true)))
+        assertEquals(StillReason.UserPaused, PlayPolicy.reason(ok.copy(userPaused = true, powerSave = true)))
         assertEquals(StillReason.PowerSave, PlayPolicy.reason(ok.copy(powerSave = true, batteryLow = true)))
         assertEquals(StillReason.LowBattery, PlayPolicy.reason(ok.copy(batteryLow = true)))
     }
 
     @Test fun cardStatusExplainsAPause() {
-        assertEquals("Paused · battery saver", PlayPolicy.cardStatus(ok.copy(powerSave = true), active = true))
-        assertEquals("Paused · low battery", PlayPolicy.cardStatus(ok.copy(batteryLow = true), active = true))
-        assertEquals("Home only · lock screen shows a still frame", PlayPolicy.cardStatus(ok, active = true))
-        assertEquals("Playing · home and lock screen", PlayPolicy.cardStatus(ok.copy(playOnLockScreen = true), active = true))
-        // The app is open, so the phone is unlocked: a stale "locked" never shows as a pause.
-        assertEquals("Home only · lock screen shows a still frame", PlayPolicy.cardStatus(ok.copy(keyguardLocked = true), active = true))
-        assertEquals("Not set as your wallpaper yet", PlayPolicy.cardStatus(ok.copy(powerSave = true), active = false))
+        assertEquals("Paused · battery saver", PlayPolicy.cardStatus(ok.copy(powerSave = true), homeOnly))
+        assertEquals("Paused · low battery", PlayPolicy.cardStatus(ok.copy(batteryLow = true), homeOnly))
+        assertEquals("Paused · double-tap the home screen to play", PlayPolicy.cardStatus(ok.copy(userPaused = true), homeOnly))
+        assertEquals("Not set as your wallpaper yet", PlayPolicy.cardStatus(ok.copy(powerSave = true), homeOnly.copy(active = false)))
+    }
+
+    @Test fun cardStatusSaysWhereItPlays() {
+        assertEquals("Playing on your home screen · lock screen shows a still image", PlayPolicy.cardStatus(ok, homeOnly))
+        assertEquals("Playing on your home and lock screen", PlayPolicy.cardStatus(ok, homeAndLock))
+        // Asked for lock too, but the system shows something else there.
+        assertEquals(
+            "Playing on your home screen · set it on the lock screen too",
+            PlayPolicy.cardStatus(ok, homeAndLock.copy(lockShowsUs = false)),
+        )
+        // Can't tell on this Android version: trust the setting.
+        assertEquals("Playing on your home and lock screen", PlayPolicy.cardStatus(ok, homeAndLock.copy(lockShowsUs = null)))
     }
 }

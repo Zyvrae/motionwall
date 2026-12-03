@@ -28,13 +28,18 @@ import com.motionwall.edit.Edit
 import com.motionwall.edit.EditStore
 import com.motionwall.edit.SettingsStore
 import com.motionwall.edit.StillCache
+import com.motionwall.wallpaper.LockScreen
 import com.motionwall.wallpaper.WallpaperApply
+import androidx.activity.result.PickVisualMediaRequest
+import android.os.Handler
+import android.os.Looper
 import kotlinx.coroutines.delay
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.os.SystemClock
 import android.widget.Toast
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableIntStateOf
 
 /**
  * Navigation. Always connected, never a one-way door:
@@ -122,9 +127,14 @@ fun MotionwallApp() {
         }
     }
     var setterLaunchedAt by remember { mutableLongStateOf(0L) }
+    // Bumped when motionwall was just set/updated, so the lock screen catches up at once.
+    var lockSyncs by remember { mutableIntStateOf(0) }
     val setter = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         when {
-            WallpaperApply.isActive(context) -> toast("Wallpaper set")
+            WallpaperApply.isActive(context) -> {
+                toast("Wallpaper set")
+                lockSyncs++
+            }
             SystemClock.elapsedRealtime() - setterLaunchedAt < WallpaperApply.IGNORED_WITHIN_MS -> openChooser()
             else -> Unit // the user looked and backed out: stay on Preview
         }
@@ -135,6 +145,7 @@ fun MotionwallApp() {
         warmStill(context, e)
         if (WallpaperApply.isActive(context)) {
             toast("Wallpaper updated")
+            lockSyncs++
             return
         }
         try {
@@ -168,9 +179,61 @@ fun MotionwallApp() {
         screen = if (returnToPreview && saved != null) Screen.Preview(saved) else Screen.Landing
     }
 
+    // ---- Where it plays --------------------------------------------------------
+    // Home only: the lock screen gets its own still picture (a framed frame of the
+    // video, or the user's photo), so the live engine is never shown there.
+    // Re-rendered (debounced) whenever the edit or look changes; LockScreen skips
+    // the work when the picture is already up to date.
+    LaunchedEffect(current, settings, lockSyncs) {
+        delay(if (lockSyncs > 0) 300L else 800L)
+        val e = current
+        val s = settings
+        val app = context.applicationContext
+        LockScreen.worker.execute { LockScreen.sync(app, e, s) }
+    }
+    val main = remember { Handler(Looper.getMainLooper()) }
+    /** Home and lock, chosen just now: let the lock screen follow home; if the system won't, open its picker with a hint. */
+    fun useHomeAndLock() {
+        if (!WallpaperApply.isActive(context)) return // applies once it's set
+        val app = context.applicationContext
+        LockScreen.worker.execute {
+            if (LockScreen.followHome(app)) return@execute
+            main.post {
+                try {
+                    setterLaunchedAt = SystemClock.elapsedRealtime()
+                    setter.launch(WallpaperApply.changeIntent(context))
+                } catch (_: ActivityNotFoundException) {
+                    openChooser()
+                }
+                toast("Tap Set wallpaper, then choose \u201cHome and lock screen\u201d.")
+            }
+        }
+    }
     fun updateSettings(s: AppSettings) {
+        val old = settings
         settings = s
         settingsStore.save(s)
+        if (s.lockScreen && !old.lockScreen) useHomeAndLock()
+    }
+
+    val lockPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val app = context.applicationContext
+        LockScreen.worker.execute {
+            val ok = LockScreen.applyPicture(app, uri)
+            main.post {
+                if (ok) {
+                    updateSettings(settings.copy(lockImageCustom = true))
+                    toast("Lock screen image set")
+                } else toast("Couldn't use that picture.")
+            }
+        }
+    }
+    fun chooseLockImage() =
+        lockPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+    fun useVideoFrameOnLock() {
+        updateSettings(settings.copy(lockImageCustom = false))
+        lockSyncs++
     }
 
     fun go(d: Dest) {
@@ -216,7 +279,10 @@ fun MotionwallApp() {
                         live = live,
                     )
                     Screen.HowItWorks -> HowItWorksScreen(onMenu = { drawerOpen = true })
-                    Screen.Settings -> SettingsScreen(settings, ::updateSettings, onMenu = { drawerOpen = true }, live = live)
+                    Screen.Settings -> SettingsScreen(
+                        settings, ::updateSettings, onMenu = { drawerOpen = true }, live = live,
+                        onChooseLockImage = ::chooseLockImage, onUseVideoFrame = ::useVideoFrameOnLock,
+                    )
                     Screen.About -> AboutScreen(onMenu = { drawerOpen = true })
                     is Screen.Editor -> Box(Modifier.navigationBarsPadding()) {
                         EditorScreen(

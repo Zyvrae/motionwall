@@ -45,13 +45,17 @@ object WallpaperApply {
         val power = context.getSystemService(Context.POWER_SERVICE) as PowerManager
         val c = Conditions(
             hasVideo = hasVideo,
-            keyguardLocked = false, // you're looking at the app: unlocked
-            playOnLockScreen = settings.lockScreen,
             pauseOnLowBattery = settings.pauseOnLowBattery,
             batteryLow = PlayPolicy.isBatteryLow(level, scale, plugged),
             powerSave = power.isPowerSaveMode,
             userPaused = settings.doubleTapToPause && WallpaperStatus.read(context)?.userPaused == true,
         )
-        return PlayPolicy.cardStatus(c, isActive(context))
+        val active = isActive(context)
+        val p = Placement(
+            active = active,
+            wantsLock = settings.lockScreen,
+            lockShowsUs = if (active && settings.lockScreen) LockScreen.showsMotionwall(context) else null,
+        )
+        return PlayPolicy.cardStatus(c, p)
     }
 }

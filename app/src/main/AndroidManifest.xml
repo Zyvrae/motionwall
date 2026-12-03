@@ -6,6 +6,9 @@
         android:name="android.software.live_wallpaper"
         android:required="true" />
 
+    <!-- Home only: give the lock screen its own still image (WallpaperManager.setBitmap, FLAG_LOCK). -->
+    <uses-permission android:name="android.permission.SET_WALLPAPER" />
+
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
