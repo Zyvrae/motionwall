@@ -52,51 +52,48 @@ class SharedStateTest {
         assertNull(WallpaperStatus.decode(null))
     }
 
-    private val now = 10_000_000L
-    private fun active(system: Boolean, s: WallpaperStatus.Status?, launchedAt: Long = 0L, alive: (Int) -> Boolean) =
-        WallpaperStatus.isActive(system, s, now, launchedAt, alive)
+    private fun status(active: Boolean, pid: Int = 77, beatMs: Long = 0L) =
+        WallpaperStatus.Status(WallpaperStatus.State.Released, null, false, active = active, pid = pid, beatMs = beatMs)
 
-    @Test fun activeWhenSystemSaysSo() {
-        assertTrue(active(true, null) { false })
+    @Test fun systemNamingUsIsActive() {
+        assertTrue(WallpaperStatus.isActive(true, null))
+        assertTrue(WallpaperStatus.isActive(true, status(active = false)))
     }
 
-    @Test fun activeFromALiveNonPreviewEngine() {
-        // ColorOS / HyperOS: getWallpaperInfo() says nothing, but our engine is alive.
-        val alive = WallpaperStatus.Status(WallpaperStatus.State.Released, null, false, active = true, pid = 77)
-        assertTrue(active(false, alive) { it == 77 })
+    @Test fun systemNamingAnotherWallpaperIsNotActive() {
+        // Another live wallpaper was chosen; a stale "active" from a killed engine doesn't count.
+        assertFalse(WallpaperStatus.isActive(false, status(active = true)))
     }
 
-    @Test fun activeFromAFreshWriteEvenWithoutProc() {
-        // /proc/<pid> not readable, but the engine wrote 3 s ago (every write is stamped).
-        val s = WallpaperStatus.Status(WallpaperStatus.State.Released, null, false, active = true, pid = 77, beatMs = now - 3_000)
-        assertTrue(active(false, s) { false })
-        assertFalse(active(false, s.copy(beatMs = now - 60_000)) { false }) // old write, dead pid
+    @Test fun systemSilent_trustsTheEnginesLastStatus() {
+        // ColorOS / HyperOS: getWallpaperInfo() says nothing; our engine says it's active.
+        assertTrue(WallpaperStatus.isActive(null, status(active = true)))
     }
 
-    @Test fun activeWhenCreatedAfterWeOpenedTheSetScreen() {
-        val launched = now - 20_000
-        val s = WallpaperStatus.Status(WallpaperStatus.State.Released, null, false, active = true, pid = 77,
-            beatMs = now - 60_000, bornMs = launched + 4_000)
-        assertTrue(active(false, s, launchedAt = launched) { false })
-        assertFalse(active(false, s.copy(bornMs = launched - 1), launchedAt = launched) { false }) // older engine
-        assertFalse(active(false, s) { false })                                    // never launched: no such claim
-        assertFalse(active(false, s.copy(active = false), launchedAt = launched) { true }) // destroyed since
+    @Test fun systemSilent_noAgeOrPidLimit() {
+        // ColorOS killed ":wallpaper" hours ago (dead pid, ancient write): the system rebinds
+        // it because it's still the wallpaper, so it still counts as set.
+        assertTrue(WallpaperStatus.isActive(null, status(active = true, pid = 77, beatMs = 1L)))
+        assertTrue(WallpaperStatus.isActive(null, status(active = true, pid = 0)))
     }
 
-    @Test fun notActiveWhenEngineGoneOrStale() {
-        val destroyed = WallpaperStatus.Status(WallpaperStatus.State.Released, null, false, active = false, pid = 77)
-        assertFalse(active(false, destroyed) { true })
-        // Process killed without onDestroy, no recent write: stale.
-        assertFalse(active(false, destroyed.copy(active = true)) { false })
-        // Old-format file (no pid), or no file at all.
-        assertFalse(active(false, WallpaperStatus.decode("Live - false")) { true })
-        assertFalse(active(false, null) { true })
+    @Test fun systemSilent_falseOnlyAfterOnDestroyOrWithoutAStatus() {
+        assertFalse(WallpaperStatus.isActive(null, status(active = false)))   // onDestroy wrote it
+        assertFalse(WallpaperStatus.isActive(null, null))                     // never ran
+        assertFalse(WallpaperStatus.isActive(null, WallpaperStatus.decode("Live - false")))
+    }
+
+    @Test fun runningStillUsesPidAndHeartbeat() {
+        val now = 10_000_000L
+        assertTrue(WallpaperStatus.running(status(true), now) { it == 77 })
+        assertTrue(WallpaperStatus.running(status(true, beatMs = now - 3_000), now) { false })
+        assertFalse(WallpaperStatus.running(status(true, beatMs = now - 60_000), now) { false })
     }
 
     @Test fun statusCarriesMemoryDecoderAndSession() {
         val st = WallpaperStatus.Status(
             WallpaperStatus.State.Live, null, false, active = true, pid = 9001,
-            pssKb = 81_234, peakPssKb = 95_000, beatMs = 1_700_000_000_000, bornMs = 1_699_999_000_000, decoder = "c2.mtk.avc.decoder",
+            pssKb = 81_234, peakPssKb = 95_000, beatMs = 1_700_000_000_000, decoder = "c2.mtk.avc.decoder",
             hardware = true,
             last = WallpaperStatus.Session(3840, 2160, 59.94f, "c2.mtk.hevc.decoder", true, 3.5f, 130),
         )

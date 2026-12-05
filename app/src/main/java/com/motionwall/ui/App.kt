@@ -141,10 +141,7 @@ fun MotionwallApp(
         SetFlow(
             scheduler = HandlerScheduler(),
             isActive = { WallpaperApply.isActive(context) },
-            openChange = {
-                WallpaperApply.changeLaunchedAtMs = System.currentTimeMillis()
-                tryLaunch { setter.launch(WallpaperApply.changeIntent(context)) }
-            },
+            openChange = { tryLaunch { setter.launch(WallpaperApply.changeIntent(context)) } },
             openList = { tryLaunch { chooser.launch(WallpaperApply.chooserIntent()) } },
             report = { o ->
                 when (o) {

@@ -17,23 +17,18 @@ object WallpaperApply {
     fun component(context: Context) = ComponentName(context, VideoWallpaperService::class.java)
 
     /**
-     * Is motionwall the current live wallpaper? getWallpaperInfo() OR the engine's
-     * own "I'm alive" record ([WallpaperStatus.isActive]): HyperOS doesn't always
-     * report a live wallpaper through WallpaperManager.
+     * Is motionwall the current live wallpaper? getWallpaperInfo() when it names a
+     * live wallpaper, else the engine's own last status ([WallpaperStatus.isActive]):
+     * HyperOS / ColorOS don't always report a live wallpaper through WallpaperManager.
      */
     fun isActive(context: Context): Boolean {
         val system = try {
-            WallpaperManager.getInstance(context).wallpaperInfo?.component == component(context)
+            WallpaperManager.getInstance(context).wallpaperInfo?.component
         } catch (_: Exception) {
-            false
+            null
         }
-        return WallpaperStatus.isActive(system, WallpaperStatus.read(context), System.currentTimeMillis(), changeLaunchedAtMs) {
-            WallpaperStatus.wallpaperProcessAlive(context, it)
-        }
+        return WallpaperStatus.isActive(system?.let { it == component(context) }, WallpaperStatus.read(context))
     }
-
-    /** When this app last opened the system "set live wallpaper" screen (wall clock, ms; 0 = never). */
-    @Volatile var changeLaunchedAtMs = 0L
 
     /** The system preview for motionwall, with its own "Set wallpaper" button. */
     fun changeIntent(context: Context): Intent =

@@ -67,12 +67,13 @@ help page and a settings page.
   opens to.
 
 ## "Set as wallpaper" & "is active"
-- **Is active** = `getWallpaperInfo()` matches OR `WallpaperStatus` says a NON-preview engine is
-  active (written on create / visibility changes / every status write, `active=false` on destroy,
-  with its pid, a write time `beatMs` and its creation time `bornMs`) AND (its `/proc/<pid>/cmdline`
-  is `<pkg>:wallpaper` OR the last write is < 25 s old OR the engine was created after we launched
-  the change intent). HyperOS / ColorOS don't report live wallpapers through WallpaperManager.
-  Always go through `WallpaperApply.isActive` (`WallpaperStatus.isActive` is the pure rule).
+- **Is active** = `getWallpaperInfo()` names our component → yes; names ANOTHER component → no;
+  null → the NON-preview engine's last `WallpaperStatus.active` (written on create / every status
+  write, `active=false` only in onDestroy). No age or pid limit: if ColorOS kills `:wallpaper`, the
+  system rebinds it because it's still the wallpaper. pid / heartbeat are only for the
+  Performance "running" line. HyperOS / ColorOS don't report live wallpapers through
+  WallpaperManager. Always go through `WallpaperApply.isActive` (`WallpaperStatus.isActive` is
+  the pure rule).
 - Not active → `ACTION_CHANGE_LIVE_WALLPAPER` with our component; `ACTION_LIVE_WALLPAPER_CHOOSER`
   ONLY as the `ActivityNotFoundException` fallback inside `SetFlow`. **No UI path to the list**
   (no "Open wallpaper list" button anywhere). On return, re-check at 0.5 / 1.5 / 3 / 5 s and on
@@ -216,8 +217,8 @@ gesture mirrors on-screen back.
   full release (+ a 2 s settle re-measure), so the pill shows the idle figure once Released;
   Performance shows the app's breakdown (`getMemoryStats`: Java / native / graphics / code / other).
   In-app players use 1–2 s / ≤8 MB buffers (wallpaper keeps 2–4 s / ≤16 MB); filmstrip thumbnails
-  are small RGB_565 and recycled on dispose; `eglReleaseThread` on teardown. "Is active" also
-  trusts a fresh status write (< 25 s) or an engine born after the change intent; re-checks at
+  are small RGB_565 and recycled on dispose; `eglReleaseThread` on teardown. "Is active" trusts
+  the engine's last status until its onDestroy (or the system names another wallpaper); re-checks at
   0.5/1.5/3/5 s + ON_RESUME. "Open wallpaper list" removed. Home screen only = still while the
   keyguard is up, live on USER_PRESENT from the exact position.
 

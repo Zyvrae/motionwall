@@ -99,8 +99,6 @@ class VideoWallpaperService : WallpaperService() {
         private var locked = false
         private var lockWatch: BroadcastReceiver? = null
         private val lockRecheck = Runnable { updateLocked("300 ms after visible") }
-        /** Engine creation time, for the app's "created after Set as wallpaper" check. */
-        private val bornMs = System.currentTimeMillis()
         /** One follow-up measurement after a release (drivers can free memory a moment later). */
         private val settleMeasure = Runnable { measure() }
         private var beating = false
@@ -336,7 +334,6 @@ class VideoWallpaperService : WallpaperService() {
                 // Another real engine (e.g. a separate lock-screen one) may still be alive.
                 active = !destroyed || liveEngines > 0,
                 pid = android.os.Process.myPid(),
-                bornMs = bornMs,
                 pssKb = pssKb,
                 peakPssKb = peakPssKb,
                 decoder = video?.decoder,

@@ -106,11 +106,12 @@ Keep a Changelog; this project follows Semantic Versioning.
   show/hide/heartbeat, so its status kept the playing figure. It now re-measures and writes its
   status right after every full release (and again 2 s later, once memory has settled) and after
   every resume; once Released, the pill uses that idle figure
-- "Not set as your wallpaper yet" while it WAS set (ColorOS): every status write carries a
-  timestamp and the engine's creation time. Active = system says so, or the engine status is
-  active and (its process is alive, or the last write is < 25 s old, or the engine was created
-  after we opened the system screen). Re-checked at 0.5 / 1.5 / 3 / 5 s and on every resume,
-  each logged; clears at once, never sticky
+- "Not set as your wallpaper yet" while it WAS set (ColorOS): if the system names our
+  wallpaper → set; if it names another live wallpaper → not set; otherwise the engine's last
+  status decides, and it stays "set" until the engine's onDestroy says otherwise (no age or
+  process check: if ColorOS kills the wallpaper process, the system brings it back because it's
+  still the wallpaper). Every status write is timestamped (used only for the "running" line).
+  Re-checked at 0.5 / 1.5 / 3 / 5 s and on every resume, each logged; clears at once, never sticky
 - The "Open wallpaper list" button (card and Preview) is gone; the list is only a fallback for
   phones without the system set screen
 - RAM display on ColorOS (showed 209 MB): smaps_rollup is blocked there, and the VmRSS fallback
