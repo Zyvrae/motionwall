@@ -110,7 +110,10 @@ Keep a Changelog; this project follows Semantic Versioning.
   wallpaper → set; if it names another live wallpaper → not set; otherwise the engine's last
   status decides, and it stays "set" until the engine's onDestroy says otherwise (no age or
   process check: if ColorOS kills the wallpaper process, the system brings it back because it's
-  still the wallpaper). Every status write is timestamped (used only for the "running" line).
+  still the wallpaper). The engine also stores the system's wallpaper id
+  (`getWallpaperId(FLAG_SYSTEM)`); if that id has changed since, another wallpaper was set →
+  not set (falls back to the rule above if the id can't be read). Every status write is
+  timestamped (used only for the "running" line).
   Re-checked at 0.5 / 1.5 / 3 / 5 s and on every resume, each logged; clears at once, never sticky
 - The "Open wallpaper list" button (card and Preview) is gone; the list is only a fallback for
   phones without the system set screen

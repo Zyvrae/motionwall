@@ -329,11 +329,13 @@ class VideoWallpaperService : WallpaperService() {
                 reason == null -> WallpaperStatus.State.Live
                 else -> WallpaperStatus.State.Still
             }
+            // Another real engine (e.g. a separate lock-screen one) may still be alive.
+            val active = !destroyed || liveEngines > 0
             val s = WallpaperStatus.Status(
                 state, if (state == WallpaperStatus.State.Still) reason else null, controller.userPaused,
-                // Another real engine (e.g. a separate lock-screen one) may still be alive.
-                active = !destroyed || liveEngines > 0,
+                active = active,
                 pid = android.os.Process.myPid(),
+                wallpaperId = if (active) WallpaperStatus.systemWallpaperId(applicationContext) ?: 0 else 0,
                 pssKb = pssKb,
                 peakPssKb = peakPssKb,
                 decoder = video?.decoder,

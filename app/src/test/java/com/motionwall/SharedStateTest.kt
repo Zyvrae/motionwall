@@ -83,6 +83,18 @@ class SharedStateTest {
         assertFalse(WallpaperStatus.isActive(null, WallpaperStatus.decode("Live - false")))
     }
 
+    @Test fun systemSilent_changedWallpaperIdMeansAnotherWallpaperWasSet() {
+        val s = status(active = true).copy(wallpaperId = 41)
+        assertTrue(WallpaperStatus.isActive(null, s, currentWallpaperId = 41))   // same wallpaper
+        assertFalse(WallpaperStatus.isActive(null, s, currentWallpaperId = 42))  // a static image since
+        assertTrue(WallpaperStatus.isActive(null, s, currentWallpaperId = null)) // getWallpaperId threw
+        assertTrue(WallpaperStatus.isActive(null, status(active = true), currentWallpaperId = 42)) // no stored id
+        assertTrue(WallpaperStatus.isActive(true, s, currentWallpaperId = 42))   // system names us
+        assertFalse(WallpaperStatus.isActive(null, s.copy(active = false), currentWallpaperId = 41))
+        // The id survives the status file.
+        assertEquals(41, WallpaperStatus.decode(WallpaperStatus.encode(s))!!.wallpaperId)
+    }
+
     @Test fun runningStillUsesPidAndHeartbeat() {
         val now = 10_000_000L
         assertTrue(WallpaperStatus.running(status(true), now) { it == 77 })

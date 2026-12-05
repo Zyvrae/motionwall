@@ -70,7 +70,10 @@ help page and a settings page.
 - **Is active** = `getWallpaperInfo()` names our component → yes; names ANOTHER component → no;
   null → the NON-preview engine's last `WallpaperStatus.active` (written on create / every status
   write, `active=false` only in onDestroy). No age or pid limit: if ColorOS kills `:wallpaper`, the
-  system rebinds it because it's still the wallpaper. pid / heartbeat are only for the
+  system rebinds it because it's still the wallpaper. Exception: the engine stores
+  `getWallpaperId(FLAG_SYSTEM)` (API 24+, no permission) with active=true; if the system's
+  current id is known and differs → not set (another wallpaper was set; onDestroy may never
+  have reached us). `getWallpaperId` throws / reports none → the rule without ids. pid / heartbeat are only for the
   Performance "running" line. HyperOS / ColorOS don't report live wallpapers through
   WallpaperManager. Always go through `WallpaperApply.isActive` (`WallpaperStatus.isActive` is
   the pure rule).

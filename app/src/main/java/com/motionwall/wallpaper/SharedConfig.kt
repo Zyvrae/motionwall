@@ -1,5 +1,6 @@
 package com.motionwall.wallpaper
 
+import android.app.WallpaperManager
 import android.content.Context
 import com.motionwall.edit.AppSettings
 import com.motionwall.edit.Edit
@@ -147,6 +148,12 @@ object WallpaperStatus {
          * show/hide, state changes) and every ~10 s while playing (heartbeat).
          */
         val beatMs: Long = 0L,
+        /**
+         * WallpaperManager.getWallpaperId(FLAG_SYSTEM) when this engine wrote
+         * active=true (0 = unknown). If the system's id moves on, another
+         * wallpaper was set since, even if onDestroy never reached us.
+         */
+        val wallpaperId: Int = 0,
         /** The video decoder in use now (null = none). */
         val decoder: String? = null,
         val hardware: Boolean? = null,
@@ -175,6 +182,7 @@ object WallpaperStatus {
         s.pssKb?.let { append("\npss=$it") }
         s.peakPssKb?.let { append("\npeak=$it") }
         if (s.beatMs > 0) append("\nbeat=${s.beatMs}")
+        if (s.wallpaperId > 0) append("\nwid=${s.wallpaperId}")
         s.decoder?.let { append("\ndec=$it") }
         s.hardware?.let { append("\nhw=$it") }
         s.last?.let { l ->
@@ -204,6 +212,7 @@ object WallpaperStatus {
             pssKb = kv["pss"]?.toLongOrNull(),
             peakPssKb = kv["peak"]?.toLongOrNull(),
             beatMs = kv["beat"]?.toLongOrNull() ?: 0L,
+            wallpaperId = kv["wid"]?.toIntOrNull() ?: 0,
             decoder = kv["dec"]?.takeIf { it.isNotBlank() },
             hardware = kv["hw"]?.toBooleanStrictOrNull(),
             last = sess,
@@ -229,10 +238,27 @@ object WallpaperStatus {
      * otherwise the engine's last status decides: active until its onDestroy
      * writes active=false. No age or pid limit: if the OS kills ":wallpaper", the
      * system rebinds it because it's still the wallpaper. (pid / heartbeat are
-     * only for [running].) Pure (tested).
+     * only for [running].) One exception: when both the stored and the
+     * system's current wallpaper id ([currentWallpaperId]) are known and differ,
+     * another wallpaper was set since → not active. Pure (tested).
      */
-    fun isActive(systemSaysUs: Boolean?, status: Status?): Boolean =
-        systemSaysUs ?: (status?.active == true)
+    fun isActive(systemSaysUs: Boolean?, status: Status?, currentWallpaperId: Int? = null): Boolean {
+        if (systemSaysUs != null) return systemSaysUs
+        if (status?.active != true) return false
+        val stored = status.wallpaperId
+        return !(stored > 0 && currentWallpaperId != null && currentWallpaperId > 0 && currentWallpaperId != stored)
+    }
+
+    /**
+     * WallpaperManager.getWallpaperId(FLAG_SYSTEM) (API 24+, no permission), or
+     * null when it throws or reports none: the callers then fall back to the rule
+     * without ids.
+     */
+    fun systemWallpaperId(context: Context): Int? = try {
+        WallpaperManager.getInstance(context).getWallpaperId(WallpaperManager.FLAG_SYSTEM).takeIf { it > 0 }
+    } catch (_: Exception) {
+        null
+    }
 
     /** True if [pid] is a live process of ours named "<package>:wallpaper" (readable: same uid). */
     fun wallpaperProcessAlive(context: Context, pid: Int): Boolean = try {

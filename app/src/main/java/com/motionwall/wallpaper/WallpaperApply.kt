@@ -27,7 +27,11 @@ object WallpaperApply {
         } catch (_: Exception) {
             null
         }
-        return WallpaperStatus.isActive(system?.let { it == component(context) }, WallpaperStatus.read(context))
+        val us = system?.let { it == component(context) }
+        val status = WallpaperStatus.read(context)
+        // Only ask for the id when it can change the answer.
+        val id = if (us == null && status?.active == true && status.wallpaperId > 0) WallpaperStatus.systemWallpaperId(context) else null
+        return WallpaperStatus.isActive(us, status, id)
     }
 
     /** The system preview for motionwall, with its own "Set wallpaper" button. */
