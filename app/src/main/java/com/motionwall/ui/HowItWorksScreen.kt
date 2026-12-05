@@ -54,7 +54,8 @@ private val Tips = listOf(
     "Frame for your screen" to "Portrait clips fill the screen. Landscape clips look best with Fit with blur.",
     "Very high resolution costs battery" to "4K plays at full quality but takes more power to decode than 1080p.",
     "Enable Autostart on HyperOS" to "Open Settings, then Apps, then Manage apps, then motionwall, and turn on Autostart so it keeps running.",
-    "It rests when you can't see it" to "It pauses inside apps and stops completely when the screen is off.",
+    "It rests when you can't see it" to "It pauses inside apps and lets go of the video a moment later. Coming back, it picks up where it left off.",
+    "Double-tap on HyperOS" to "HyperOS launchers can use double-tap to lock the screen. If you turn on Double-tap to pause, turn that launcher gesture off.",
 )
 
 private val Faq = listOf(
@@ -62,6 +63,10 @@ private val Faq = listOf(
         "When an app covers the home screen, nobody can see the wallpaper, so motionwall stops decoding. It starts again the moment you return.",
     "Does it drain battery?" to
         "Only while the home screen is on display. Short loops at normal resolution cost little. When it's hidden, it uses no power at all.",
+    "What shows on the lock screen?" to
+        "If your phone applies motionwall to the lock screen too (ColorOS only offers both), it shows a still " +
+            "there and plays once you unlock. Choose Home and lock screen in Settings to play it there too. " +
+            "motionwall never changes your lock screen on its own.",
     "Can I use any video?" to
         "Any video your phone can play. Very long or very high-resolution files work, but they take more battery.",
     "Why is it muted?" to

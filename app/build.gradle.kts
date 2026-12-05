@@ -14,8 +14,8 @@ android {
         applicationId = "com.motionwall"
         minSdk = 24
         targetSdk = 37
-        versionCode = 5
-        versionName = "0.5.0"
+        versionCode = 6
+        versionName = "1.0.0"
     }
 
     buildTypes {
@@ -58,6 +58,8 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
+    // Playback: Media3 ExoPlayer core only (no UI, no DASH/HLS/extension modules).
+    implementation("androidx.media3:media3-exoplayer:1.11.1")
 
     // Test-only (JVM unit tests via Robolectric). Never packaged into the APK.
     testImplementation("junit:junit:4.13.2")
@@ -68,5 +70,5 @@ dependencies {
     testImplementation("androidx.compose.ui:ui-test-junit4")
 
     // NO Coil, NO Glide, NO Lottie, NO Accompanist, NO Retrofit, NO Room.
-    // Thumbnails: android.media.MediaMetadataRetriever. Playback: android.media.MediaPlayer.
+    // Thumbnails: android.media.MediaMetadataRetriever. Playback: Media3 ExoPlayer (above) only.
 }

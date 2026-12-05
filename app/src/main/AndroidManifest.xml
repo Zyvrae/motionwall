@@ -1,6 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- A live wallpaper app: only listed on devices that support live wallpapers. -->
+    <uses-feature
+        android:name="android.software.live_wallpaper"
+        android:required="true" />
+
+    <!-- Home only: give the lock screen its own still image (WallpaperManager.setBitmap, FLAG_LOCK). -->
+    <uses-permission android:name="android.permission.SET_WALLPAPER" />
+
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
@@ -18,6 +26,21 @@
             </intent-filter>
         </activity>
 
-        <!-- VideoWallpaperService is wired in the next phase. -->
+        <!-- The live wallpaper. Only the system (BIND_WALLPAPER) can bind it.
+             Own process: never holds the app's UI in memory; reads its config from
+             a small file the app publishes (prefs don't sync across processes). -->
+        <service
+            android:name=".VideoWallpaperService"
+            android:exported="true"
+            android:process=":wallpaper"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_WALLPAPER">
+            <intent-filter>
+                <action android:name="android.service.wallpaper.WallpaperService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.wallpaper"
+                android:resource="@xml/wallpaper" />
+        </service>
     </application>
 </manifest>

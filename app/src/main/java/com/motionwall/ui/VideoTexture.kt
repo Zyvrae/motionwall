@@ -21,8 +21,12 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.motionwall.edit.Edit
 import com.motionwall.edit.EditedPlayer
 import com.motionwall.edit.Look
+import com.motionwall.edit.VideoNote
 
-/** A player for [uri] that plays only while the Activity is started and is released on dispose. */
+/**
+ * A player for [uri] (Preview / Editor only) that decodes only while the Activity is
+ * started (stopped → decoder released) and is released entirely when the screen leaves.
+ */
 @Composable
 fun rememberEditedPlayer(uri: Uri): EditedPlayer {
     val context = LocalContext.current.applicationContext
@@ -31,8 +35,9 @@ fun rememberEditedPlayer(uri: Uri): EditedPlayer {
     DisposableEffect(player, lifecycle) {
         val observer = LifecycleEventObserver { _, e ->
             when (e) {
-                Lifecycle.Event.ON_START -> player.resume()
-                Lifecycle.Event.ON_STOP -> player.pause()
+                Lifecycle.Event.ON_START -> { player.setLive(true); player.resume() }
+                // In the background: no decoder at all (it restarts at the same position).
+                Lifecycle.Event.ON_STOP -> { player.pause(); player.setLive(false) }
                 else -> Unit
             }
         }
@@ -76,5 +81,29 @@ fun VideoTexture(
     AndroidView(
         factory = { ctx -> TextureView(ctx).also(player::attach) },
         modifier = modifier.graphicsLayer { this.alpha = alpha },
+    )
+}
+
+/** [VideoNote] for [player]'s clip on this phone's screen; null when there's nothing to say. */
+@Composable
+fun rememberVideoNote(player: EditedPlayer): String? {
+    // The window fills the screen (edge-to-edge), so its size is the screen's.
+    val screen = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
+    var note by remember(player) { mutableStateOf<String?>(null) }
+    DisposableEffect(player) {
+        player.onVideoInfo = {
+            note = VideoNote.text(player.videoW, player.videoH, player.videoFps, screen.width, screen.height)
+        }
+        onDispose { player.onVideoInfo = {} }
+    }
+    return note
+}
+
+/** The note as a small line of text (Preview / Editor). */
+@Composable
+fun VideoNoteText(note: String?, modifier: Modifier = Modifier) {
+    if (note == null) return
+    androidx.compose.foundation.text.BasicText(
+        note, style = Type.label.copy(color = Navy62), modifier = modifier,
     )
 }

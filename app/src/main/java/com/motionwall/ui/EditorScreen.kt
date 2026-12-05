@@ -124,6 +124,7 @@ fun EditorScreen(
     }
 
     val player = rememberEditedPlayer(initial.parsedUri)
+    val note = rememberVideoNote(player)
     SideEffect {
         player.onVideoSize = { w, h ->
             val first = videoW == 0
@@ -142,6 +143,7 @@ fun EditorScreen(
 
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.padding(horizontal = 8.dp)) { TopBar("Edit", onBack = onBack) }
+        VideoNoteText(note, Modifier.padding(horizontal = 24.dp))
 
         // ---- Working frame -------------------------------------------------
         Box(

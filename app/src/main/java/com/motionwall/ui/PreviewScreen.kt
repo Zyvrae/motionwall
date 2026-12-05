@@ -5,6 +5,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -46,6 +47,7 @@ fun PreviewScreen(
 ) {
     val motion = LocalMotion.current
     val player = rememberEditedPlayer(edit.parsedUri)
+    val note = rememberVideoNote(player)
 
     var controlsVisible by remember { mutableStateOf(true) }
     var poke by remember { mutableIntStateOf(0) }
@@ -56,6 +58,7 @@ fun PreviewScreen(
 
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.padding(horizontal = 8.dp)) { TopBar("Preview", onBack = onBack) }
+        VideoNoteText(note, Modifier.padding(horizontal = 32.dp))
         Box(
             Modifier.weight(1f).fillMaxWidth().padding(horizontal = 32.dp, vertical = 16.dp),
             contentAlignment = Alignment.Center,

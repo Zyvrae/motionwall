@@ -1,13 +1,14 @@
 package com.motionwall.edit
 
 import android.content.Context
+import com.motionwall.wallpaper.SharedConfig
 
 enum class FitMode { Fill, FitBlur, Stretch }
 
 /**
  * App-wide settings (Settings page). Kept apart from [Edit]: an Edit is "this
  * video, framed like this"; these are "how motionwall presents any video".
- * The wallpaper service (Phase 2) reads both.
+ * The wallpaper service reads both.
  */
 data class AppSettings(
     // Fit & blur
@@ -27,6 +28,8 @@ data class AppSettings(
     // Where it plays
     val lockScreen: Boolean = false,
     val pauseOnLowBattery: Boolean = true,
+    /** Show the still while the phone reports SEVERE heat or worse (Android 10+). */
+    val pauseWhenHot: Boolean = true,
 ) {
     /** Renderer look for a wallpaper-like surface (preview, landing hero, wallpaper). */
     fun look(includeWallpaperDim: Boolean = true) = Look(
@@ -40,6 +43,7 @@ data class AppSettings(
 data class Look(val blur: Float = 0.6f, val backgroundDim: Float = 0.25f, val wallpaperDim: Float = 0f)
 
 class SettingsStore(context: Context) {
+    private val app = context.applicationContext
     private val prefs = context.applicationContext.getSharedPreferences("motionwall.settings", Context.MODE_PRIVATE)
 
     fun load(): AppSettings {
@@ -54,6 +58,7 @@ class SettingsStore(context: Context) {
             doubleTapToPause = prefs.getBoolean("doubleTap", d.doubleTapToPause),
             lockScreen = prefs.getBoolean("lock", d.lockScreen),
             pauseOnLowBattery = prefs.getBoolean("lowBattery", d.pauseOnLowBattery),
+            pauseWhenHot = prefs.getBoolean("hot", d.pauseWhenHot),
         )
     }
 
@@ -68,6 +73,9 @@ class SettingsStore(context: Context) {
             .putBoolean("doubleTap", s.doubleTapToPause)
             .putBoolean("lock", s.lockScreen)
             .putBoolean("lowBattery", s.pauseOnLowBattery)
+            .putBoolean("hot", s.pauseWhenHot)
             .apply()
+        // Coalesced off-thread write, so a slider drag stays cheap.
+        SharedConfig.publish(app, EditStore(app).saved(), s)
     }
 }

@@ -27,7 +27,22 @@ import com.motionwall.edit.AppSettings
 import com.motionwall.edit.Edit
 import com.motionwall.edit.EditStore
 import com.motionwall.edit.SettingsStore
+import com.motionwall.edit.StillCache
+import com.motionwall.wallpaper.LockScreen
+import com.motionwall.wallpaper.LockScreenWriter
+import com.motionwall.wallpaper.SetFlow
+import com.motionwall.wallpaper.HandlerScheduler
+import androidx.compose.runtime.DisposableEffect
+import com.motionwall.wallpaper.WallpaperApply
+import androidx.activity.result.PickVisualMediaRequest
 import kotlinx.coroutines.delay
+import android.content.ActivityNotFoundException
+import android.content.Context
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.Lifecycle
+import android.util.Log
+import android.widget.Toast
 
 /**
  * Navigation. Always connected, never a one-way door:
@@ -64,8 +79,12 @@ private fun Screen.dest(): Dest? = when (this) {
 }
 
 @Composable
-fun MotionwallApp(onSetWallpaper: (Edit) -> Unit) {
+fun MotionwallApp(
+    /** The only door to the lock screen (explicit, confirmed taps in Settings). Tests pass a fake. */
+    lockWriter: LockScreenWriter? = null,
+) {
     val context = LocalContext.current
+    val lock = lockWriter ?: remember { LockScreen.Writer(context) }
     val store = remember { EditStore(context) }
     val settingsStore = remember { SettingsStore(context) }
     val motion = rememberMotion()
@@ -79,6 +98,12 @@ fun MotionwallApp(onSetWallpaper: (Edit) -> Unit) {
     var current by remember { mutableStateOf(store.load()) }
     var settings by remember { mutableStateOf(settingsStore.load()) }
     var drawerOpen by remember { mutableStateOf(false) }
+    // RAM + card status, ticking once a second only while Landing or Settings is showing.
+    val live = rememberLive(
+        enabled = screen == Screen.Landing || screen == Screen.Settings,
+        settings = settings,
+        hasVideo = current != null,
+    )
 
     // Splash timeline: FIXED TIME on plain coroutine delays (main-thread message
     // queue), never tied to an animation finishing. It always advances, with
@@ -90,6 +115,57 @@ fun MotionwallApp(onSetWallpaper: (Edit) -> Unit) {
         splash = SplashPhase.Fading          // stops blocking taps; cross-fade starts
         delay(SPLASH_FADE_MS + 100L)
         splash = SplashPhase.Gone            // removed, whether or not the fade ran
+    }
+
+    // ---- Set as wallpaper ------------------------------------------------------
+    // Active already → the running engine reloads the saved edit on its next
+    // visible; just confirm. Otherwise open the system preview for motionwall
+    // (ACTION_CHANGE_LIVE_WALLPAPER); the live-wallpaper list only if that screen
+    // doesn't exist (SetFlow). Back from it, and on every resume, re-check. Never
+    // open the list by itself: not active → the card says "Not set yet" and
+    // offers "Set as wallpaper" (this same flow).
+    fun toast(text: String) = Toast.makeText(context, text, Toast.LENGTH_LONG).show()
+    val flowRef = remember { arrayOfNulls<SetFlow>(1) } // launchers ↔ flow refer to each other
+    val setter = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        flowRef[0]?.returned()
+    }
+    val chooser = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        flowRef[0]?.returned()
+    }
+    fun tryLaunch(launch: () -> Unit): Boolean = try {
+        launch(); true
+    } catch (_: ActivityNotFoundException) {
+        false
+    }
+    val flow = remember {
+        SetFlow(
+            scheduler = HandlerScheduler(),
+            isActive = { WallpaperApply.isActive(context) },
+            openChange = { tryLaunch { setter.launch(WallpaperApply.changeIntent(context)) } },
+            openList = { tryLaunch { chooser.launch(WallpaperApply.chooserIntent()) } },
+            report = { o ->
+                when (o) {
+                    SetFlow.Outcome.Set -> toast("Wallpaper set")
+                    SetFlow.Outcome.ListOpened -> toast("Pick motionwall from the list to set it.")
+                    SetFlow.Outcome.NoPicker -> toast("This phone has no live wallpaper picker.")
+                    SetFlow.Outcome.NotYet -> Unit // the card says "Not set yet"; never auto-opens anything
+                }
+            },
+            log = { Log.w("motionwall", it) },
+        ).also { flowRef[0] = it }
+    }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(flow, lifecycle) {
+        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) flow.resumed() }
+        lifecycle.addObserver(obs)
+        onDispose { lifecycle.removeObserver(obs); flow.cancelChecks() }
+    }
+    fun setWallpaper(e: Edit) {
+        store.save(e)
+        current = e
+        warmStill(context, e)
+        // Where it plays (home only / home and lock) is decided by the wallpaper itself.
+        if (WallpaperApply.isActive(context)) toast("Wallpaper updated") else flow.start()
     }
 
     var pickFromPreview by remember { mutableStateOf(false) }
@@ -118,6 +194,32 @@ fun MotionwallApp(onSetWallpaper: (Edit) -> Unit) {
     fun updateSettings(s: AppSettings) {
         settings = s
         settingsStore.save(s)
+    }
+
+    // ---- Lock screen: explicit, confirmed actions only -----------------------
+    // Nothing else in the app writes to the lock screen (no automatic sync on
+    // open, on edits or on settings changes).
+    fun confirmLock(then: () -> Unit) {
+        android.app.AlertDialog.Builder(context)
+            .setTitle("Change your lock screen?")
+            .setMessage("This replaces your current lock-screen wallpaper.")
+            .setPositiveButton("Replace") { _, _ -> then() }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+    val lockPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        lock.putPicture(uri) { ok -> toast(if (ok) "Lock screen updated" else "Couldn't use that picture.") }
+    }
+    fun chooseLockImage() = confirmLock {
+        lockPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+    }
+    fun putVideoStillOnLock() {
+        val e = current ?: return toast("Choose a video first.")
+        val s = settings
+        confirmLock {
+            lock.putVideoStill(e, s) { ok -> toast(if (ok) "Lock screen updated" else "Couldn't update the lock screen.") }
+        }
     }
 
     fun go(d: Dest) {
@@ -160,9 +262,15 @@ fun MotionwallApp(onSetWallpaper: (Edit) -> Unit) {
                         onMenu = { drawerOpen = true },
                         onPick = { pick(fromPreview = false) },
                         onManage = { current?.let { screen = Screen.Preview(it) } },
+                        onSetWallpaper = { current?.let(::setWallpaper) },
+                        live = live,
                     )
                     Screen.HowItWorks -> HowItWorksScreen(onMenu = { drawerOpen = true })
-                    Screen.Settings -> SettingsScreen(settings, ::updateSettings, onMenu = { drawerOpen = true })
+                    Screen.Settings -> SettingsScreen(
+                        settings, ::updateSettings, onMenu = { drawerOpen = true }, live = live,
+                        hasVideo = current != null,
+                        onPutVideoStill = ::putVideoStillOnLock, onChooseLockImage = ::chooseLockImage,
+                    )
                     Screen.About -> AboutScreen(onMenu = { drawerOpen = true })
                     is Screen.Editor -> Box(Modifier.navigationBarsPadding()) {
                         EditorScreen(
@@ -174,6 +282,7 @@ fun MotionwallApp(onSetWallpaper: (Edit) -> Unit) {
                             onBack = { discardEditor(s.returnToPreview) },
                             onDone = { e ->
                                 store.save(e)
+                                warmStill(context, e)
                                 current = e
                                 screen = Screen.Preview(e)
                             },
@@ -187,7 +296,7 @@ fun MotionwallApp(onSetWallpaper: (Edit) -> Unit) {
                             onBack = { screen = Screen.Landing },
                             onChangeVideo = { pick(fromPreview = true) },
                             onEdit = { screen = Screen.Editor(s.edit, returnToPreview = true, fresh = false) },
-                            onSetWallpaper = { onSetWallpaper(s.edit) },
+                            onSetWallpaper = { setWallpaper(s.edit) },
                         )
                     }
                 }
@@ -204,4 +313,10 @@ fun MotionwallApp(onSetWallpaper: (Edit) -> Unit) {
             if (splash != SplashPhase.Gone) Splash(splash)
         }
     }
+}
+
+/** Cache the wallpaper's still frame for [e] now, so the wallpaper never has to wait for it. */
+private fun warmStill(context: Context, e: Edit) {
+    val app = context.applicationContext
+    Thread({ StillCache.ensure(app, e) }, "motionwall-still").start()
 }
