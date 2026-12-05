@@ -41,7 +41,36 @@ data class Diagnostics(
     val decoder: String? = null,
     val hardware: Boolean? = null,
     val lastSession: WallpaperStatus.Session? = null,
+    /** Where the app's own PSS goes (Debug.MemoryInfo.getMemoryStats); null if unavailable. */
+    val appBreakdown: Breakdown? = null,
 ) {
+    /** The app's PSS by kind, kB (Android Studio's memory categories). */
+    data class Breakdown(
+        val javaKb: Long,
+        val nativeKb: Long,
+        /** GL / gralloc buffers: textures, surfaces, the video frames on screen. */
+        val graphicsKb: Long,
+        val codeKb: Long,
+        /** Stack + private other + system. */
+        val otherKb: Long,
+    ) {
+        companion object {
+            /** From getMemoryStats(): values are kB as strings. Null if the summary keys are missing. */
+            fun from(stats: Map<String, String>): Breakdown? {
+                fun k(key: String) = stats["summary.$key"]?.toLongOrNull()
+                val java = k("java-heap") ?: return null
+                val native = k("native-heap") ?: return null
+                return Breakdown(
+                    javaKb = java,
+                    nativeKb = native,
+                    graphicsKb = k("graphics") ?: 0L,
+                    codeKb = k("code") ?: 0L,
+                    otherKb = (k("stack") ?: 0L) + (k("private-other") ?: 0L) + (k("system") ?: 0L),
+                )
+            }
+        }
+    }
+
     /** motionwall's whole footprint: app + wallpaper. */
     val motionwallKb: Long? get() = appKb?.let { it + (wallpaperKb ?: 0L) }
 
@@ -102,8 +131,10 @@ data class Diagnostics(
         fun read(context: Context): Diagnostics {
             val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
             val me = Process.myPid()
-            // App: precise PSS via Debug; /proc fallbacks only if that fails.
-            val appPss = selfPssKb() ?: pssKb(me)
+            // App: precise PSS + its breakdown via Debug; /proc fallbacks only if that fails.
+            val info = try { Debug.MemoryInfo().also(Debug::getMemoryInfo) } catch (_: Exception) { null }
+            val breakdown = try { info?.memoryStats?.let(Breakdown::from) } catch (_: Exception) { null }
+            val appPss = info?.totalPss?.toLong()?.takeIf { it > 0 } ?: pssKb(me)
             val app = appPss ?: rssKb(me)
 
             // Wallpaper: its own report; alive = status pid + /proc + heartbeat
@@ -123,6 +154,7 @@ data class Diagnostics(
                 wallpaperKb = wall,
                 javaHeapKb = (rt.totalMemory() - rt.freeMemory()) / 1024,
                 nativeHeapKb = Debug.getNativeHeapAllocatedSize() / 1024,
+                appBreakdown = breakdown,
                 wallpaper = if (running) status?.state else null,
                 deviceAvailKb = mem.availMem / 1024,
                 deviceTotalKb = mem.totalMem / 1024,

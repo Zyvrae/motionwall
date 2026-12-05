@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -36,6 +37,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -77,6 +79,14 @@ fun Filmstrip(
 
     // Thumbnails arrive one by one, each fading in.
     val frames = remember(uri) { mutableStateListOf<ImageBitmap?>().apply { repeat(FRAMES) { add(null) } } }
+    // Recycle them the moment the strip leaves composition (Editor closed).
+    DisposableEffect(frames) {
+        onDispose {
+            val old = frames.toList()
+            for (i in frames.indices) frames[i] = null
+            old.forEach { it?.asAndroidBitmap()?.recycle() }
+        }
+    }
     LaunchedEffect(uri, durationMs) {
         if (durationMs <= 0L) return@LaunchedEffect
         val heightPx = with(density) { 64.dp.roundToPx() }
@@ -189,10 +199,17 @@ private fun FrameTile(frame: ImageBitmap?, motion: Motion, modifier: Modifier) {
     }
 }
 
+/**
+ * One small thumbnail: at most a cell's height on its short side (the strip is 8
+ * cells of ~45 × 64 dp, cropped), RGB_565 on Android 11+ (half the memory).
+ */
 private fun frameAt(r: MediaMetadataRetriever, us: Long, heightPx: Int): Bitmap? {
     val opt = MediaMetadataRetriever.OPTION_CLOSEST_SYNC
-    return if (Build.VERSION.SDK_INT >= 27) {
-        r.getScaledFrameAtTime(us, opt, heightPx * 2, heightPx)
+    return if (Build.VERSION.SDK_INT >= 30) {
+        val p = MediaMetadataRetriever.BitmapParams().apply { preferredConfig = Bitmap.Config.RGB_565 }
+        r.getScaledFrameAtTime(us, opt, heightPx, heightPx, p)
+    } else if (Build.VERSION.SDK_INT >= 27) {
+        r.getScaledFrameAtTime(us, opt, heightPx, heightPx)
     } else {
         val full = r.getFrameAtTime(us, opt) ?: return null
         val w = (full.width.toFloat() / full.height * heightPx).toInt().coerceAtLeast(1)

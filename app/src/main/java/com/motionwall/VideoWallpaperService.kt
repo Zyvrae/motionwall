@@ -1,6 +1,8 @@
 package com.motionwall
 
 import android.app.WallpaperColors
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -55,8 +57,11 @@ import com.motionwall.wallpaper.WallpaperStatus
  * - No frame is ever presented without content; the clear colour is black.
  * - All GL work for every session runs on one shared thread, in order, so two
  *   sessions can never overlap on the surface.
- * - Where it plays isn't decided here: "Home only" gives the lock screen its own
- *   static image, so this engine plays wherever the system shows it.
+ * - Where it plays: "Home and lock screen" plays wherever the system shows it.
+ *   "Home screen only" (default): if the keyguard is up when it becomes visible
+ *   (or 300 ms later), it shows the resume frame / still with NO decoder, and
+ *   goes live from the exact position on USER_PRESENT. That receiver exists
+ *   only while visible + locked; no polling.
  *
  * Self-healing (each step logged as a "motionwall" warning): the player retries
  * decoder errors with backoff and watches for stalls ([EditedPlayer]); a lost
@@ -90,6 +95,14 @@ class VideoWallpaperService : WallpaperService() {
         private var peakPssKb: Long? = null
         private var lastSession: WallpaperStatus.Session? = null
         private var video: VideoSession? = null
+        /** Keyguard up (tracked only while visible; read at visible, 300 ms later, and on USER_PRESENT / SCREEN_OFF). */
+        private var locked = false
+        private var lockWatch: BroadcastReceiver? = null
+        private val lockRecheck = Runnable { updateLocked("300 ms after visible") }
+        /** Engine creation time, for the app's "created after Set as wallpaper" check. */
+        private val bornMs = System.currentTimeMillis()
+        /** One follow-up measurement after a release (drivers can free memory a moment later). */
+        private val settleMeasure = Runnable { measure() }
         private var beating = false
         private val beat = object : Runnable {
             override fun run() {
@@ -107,6 +120,18 @@ class VideoWallpaperService : WallpaperService() {
             },
             open = ::openSession,
             decide = ::decide,
+            onOpened = {
+                main.removeCallbacks(settleMeasure)
+                publishStatus()
+                measure()
+            },
+            onReleased = {
+                // The live figure is stale now: measure the idle footprint right away, and once more shortly after.
+                publishStatus()
+                measure()
+                main.removeCallbacks(settleMeasure)
+                if (!destroyed) main.postDelayed(settleMeasure, SETTLE_MS)
+            },
             scheduler = object : Scheduler {
                 override fun post(delayMs: Long, task: Runnable) {
                     main.postDelayed(Runnable { task.run(); publishStatus() }.also { wrapped[task] = it }, delayMs)
@@ -150,11 +175,63 @@ class VideoWallpaperService : WallpaperService() {
         }
 
         override fun onVisibilityChanged(visible: Boolean) {
-            if (visible) watchHeat(true) // know the temperature before deciding
-            controller.visibilityChanged(visible)
-            if (!visible) watchHeat(false)
+            if (visible) {
+                watchHeat(true) // know the temperature and the keyguard before deciding
+                locked = keyguardLocked()
+                controller.visibilityChanged(true)
+                watchLock()
+                // The keyguard state can lag the screen turning on: one more look, no loop.
+                main.removeCallbacks(lockRecheck)
+                main.postDelayed(lockRecheck, LOCK_RECHECK_MS)
+            } else {
+                main.removeCallbacks(lockRecheck)
+                controller.visibilityChanged(false)
+                watchHeat(false)
+                watchLock()
+            }
             publishStatus()
             measure()
+        }
+
+        private fun keyguardLocked(): Boolean = try {
+            (app.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked
+        } catch (_: Exception) {
+            false
+        }
+
+        /** Home screen only: is the keyguard still up? Live again the moment it isn't. */
+        private fun updateLocked(why: String) {
+            if (!isVisible || destroyed) return
+            val l = keyguardLocked()
+            if (l != locked) {
+                locked = l
+                Log.w(TAG, "wallpaper: keyguard ${if (l) "locked" else "unlocked"} ($why)")
+                controller.refresh()
+                publishStatus()
+            }
+            watchLock()
+        }
+
+        /**
+         * USER_PRESENT / SCREEN_OFF receiver, registered only while it matters:
+         * visible, Home screen only, and locked. Never while hidden.
+         */
+        private fun watchLock() {
+            val want = isVisible && !destroyed && !isPreview && !settings.lockScreen && locked
+            if (want == (lockWatch != null)) return
+            if (want) {
+                val r = object : BroadcastReceiver() {
+                    override fun onReceive(c: Context, i: Intent) =
+                        updateLocked(if (i.action == Intent.ACTION_USER_PRESENT) "unlocked" else "screen off")
+                }
+                val f = IntentFilter(Intent.ACTION_USER_PRESENT).apply { addAction(Intent.ACTION_SCREEN_OFF) }
+                // System broadcasts: no export flag needed (and the flag-taking overload is API 26+).
+                app.registerReceiver(r, f)
+                lockWatch = r
+            } else {
+                try { app.unregisterReceiver(lockWatch) } catch (_: Exception) {}
+                lockWatch = null
+            }
         }
 
         /**
@@ -207,9 +284,12 @@ class VideoWallpaperService : WallpaperService() {
         override fun onDestroy() {
             controller.destroy()
             watchHeat(false)
+            main.removeCallbacks(lockRecheck)
+            main.removeCallbacks(settleMeasure)
             main.removeCallbacks(beat); beating = false
             if (!isPreview) liveEngines--
             destroyed = true
+            watchLock()
             publishStatus()
             super.onDestroy()
         }
@@ -232,6 +312,8 @@ class VideoWallpaperService : WallpaperService() {
                 userPaused = userPaused && settings.doubleTapToPause && !isPreview,
                 pauseWhenHot = settings.pauseWhenHot,
                 hot = hot,
+                homeOnly = !settings.lockScreen && !isPreview,
+                locked = locked,
             )
             reason = PlayPolicy.reason(c)
             return PlayPolicy.decide(c)
@@ -254,6 +336,7 @@ class VideoWallpaperService : WallpaperService() {
                 // Another real engine (e.g. a separate lock-screen one) may still be alive.
                 active = !destroyed || liveEngines > 0,
                 pid = android.os.Process.myPid(),
+                bornMs = bornMs,
                 pssKb = pssKb,
                 peakPssKb = peakPssKb,
                 decoder = video?.decoder,
@@ -320,7 +403,7 @@ class VideoWallpaperService : WallpaperService() {
             private val startedAt = SystemClock.elapsedRealtime()
             val decoder: String? get() = if (player.decoding) player.decoderName else null
             val hardware: Boolean get() = player.decoderHardware
-            private val player = EditedPlayer(app, edit.parsedUri, audible = false, clearColor = BLACK).apply {
+            private val player = EditedPlayer(app, edit.parsedUri, audible = false, clearColor = BLACK, compactBuffers = false).apply {
                 // Always muted; same framing, look (incl. wallpaper dim) and loop rule as Preview.
                 configure(edit.copy(muted = true), s.look(includeWallpaperDim = true), ignoreTrim = s.loopWhole)
                 setLive(false) // decide first; the controller turns it on
@@ -393,6 +476,10 @@ class VideoWallpaperService : WallpaperService() {
         var liveEngines = 0
         /** Heartbeat + memory reading while live. */
         const val BEAT_MS = 10_000L
+        /** Follow-up memory reading after a release. */
+        const val SETTLE_MS = 2_000L
+        /** The one extra keyguard check after becoming visible. */
+        const val LOCK_RECHECK_MS = 300L
         /** USER_HZ; 100 on Android. */
         val CLOCK_TICKS: Long by lazy {
             try { android.system.Os.sysconf(android.system.OsConstants._SC_CLK_TCK) } catch (_: Exception) { 100L }

@@ -110,8 +110,19 @@ fun PerformanceCard(d: Diagnostics?) {
         if (d?.wallpaperPeakKb != null) Row2("Wallpaper peak while playing", mb(d.wallpaperPeakKb))
         Row2("Wallpaper state", d?.let { it.wallpaper?.let(::stateLabel) ?: "Not running" } ?: "—")
         Row2("Decoder", d?.let { decoderLabel(it.decoder, it.hardware) } ?: "—")
-        Row2("Java heap (app)", d?.let { mb(it.javaHeapKb) } ?: "—")
-        Row2("Native heap (app)", d?.let { mb(it.nativeHeapKb) } ?: "—")
+        val b = d?.appBreakdown
+        if (b != null) {
+            Spacer(Modifier.height(8.dp))
+            BasicText("Where the app's memory goes", style = Type.body.copy(color = Navy))
+            Row2("Java heap", mb(b.javaKb))
+            Row2("Native heap", mb(b.nativeKb))
+            Row2("Graphics", mb(b.graphicsKb))
+            Row2("Code", mb(b.codeKb))
+            Row2("Other", mb(b.otherKb))
+        } else {
+            Row2("Java heap (app)", d?.let { mb(it.javaHeapKb) } ?: "—")
+            Row2("Native heap (app)", d?.let { mb(it.nativeHeapKb) } ?: "—")
+        }
         if (d != null && (d.appApprox || d.wallpaperApprox)) {
             Note(
                 "Your phone blocks precise memory readings, so " +

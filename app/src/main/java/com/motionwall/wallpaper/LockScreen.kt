@@ -36,27 +36,11 @@ interface LockScreenWriter {
 }
 
 /**
- * Lock-screen helpers (app process only). Reading ([showsMotionwall]) is free to
- * use anywhere; writing is only [Writer], i.e. an explicit user action.
+ * Lock-screen writes (app process only): only [Writer], i.e. an explicit,
+ * confirmed user action. Nothing reads or writes the lock screen otherwise.
  */
 object LockScreen {
     private const val TAG = "motionwall"
-
-    /**
-     * Does the lock screen show motionwall? API 34+ asks the system directly;
-     * before that, the lock screen follows the home screen exactly when it has no
-     * wallpaper of its own (getWallpaperId(FLAG_LOCK) < 0). Read-only.
-     */
-    fun showsMotionwall(context: Context): Boolean {
-        val wm = WallpaperManager.getInstance(context)
-        val ours = WallpaperApply.component(context)
-        return try {
-            if (Build.VERSION.SDK_INT >= 34 && wm.getWallpaperInfo(WallpaperManager.FLAG_LOCK)?.component == ours) true
-            else WallpaperApply.isActive(context) && wm.getWallpaperId(WallpaperManager.FLAG_LOCK) < 0
-        } catch (e: Exception) {
-            false
-        }
-    }
 
     /** The real implementation: blocking work on one short-lived background thread per tap; [done] on the main thread. */
     class Writer(context: Context) : LockScreenWriter {

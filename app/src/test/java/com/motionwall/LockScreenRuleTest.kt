@@ -79,8 +79,8 @@ class LockScreenRuleTest {
             assertLockScreenUntouched()          // app open
 
             openSettings()
-            rule.onNodeWithText("Home and lock").performScrollTo().performClick()
-            rule.onNodeWithText("Home screen").performClick()
+            rule.onNodeWithText("Home and lock screen").performScrollTo().performClick()
+            rule.onNodeWithText("Home screen only").performClick()
             rule.onNodeWithContentDescription("Pause on low battery").performScrollTo().performClick()
             rule.mainClock.advanceTimeBy(5_000)
             rule.waitForIdle()

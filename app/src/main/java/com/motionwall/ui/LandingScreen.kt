@@ -76,8 +76,8 @@ fun LandingScreen(
     onMenu: () -> Unit,
     onPick: () -> Unit,
     onManage: () -> Unit,
-    /** Opens the system live-wallpaper list; only offered while motionwall isn't active. */
-    onOpenList: () -> Unit = {},
+    /** Set the current edit as the wallpaper; offered on the card while motionwall isn't active. */
+    onSetWallpaper: () -> Unit = {},
     /** Live RAM + card status (refreshed by the caller while Landing is on screen). */
     live: Live? = null,
 ) {
@@ -130,7 +130,7 @@ fun LandingScreen(
                         SectionTitle("Current wallpaper", Modifier.padding(top = 8.dp))
                         CurrentWallpaperCard(
                             current, still, screenAspect, live?.status, onManage = onManage, onChange = onPick,
-                            onOpenList = onOpenList.takeIf { live?.active == false },
+                            onSetWallpaper = onSetWallpaper.takeIf { live?.active == false },
                         )
                     }
                     Spacer(Modifier.height(12.dp))
@@ -192,8 +192,8 @@ fun CurrentWallpaperCard(
     status: String?,
     onManage: () -> Unit,
     onChange: () -> Unit,
-    /** Non-null while motionwall isn't the wallpaper: a small "Open wallpaper list" text button. */
-    onOpenList: (() -> Unit)? = null,
+    /** Non-null while motionwall isn't the wallpaper: a small "Set as wallpaper" text button. */
+    onSetWallpaper: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val name by produceState("Your video", edit.uri) {
@@ -234,14 +234,14 @@ fun CurrentWallpaperCard(
                 }
             }
         }
-        if (onOpenList != null) {
-            // Not active yet: a quiet way back to the system list. Never opened automatically.
+        if (onSetWallpaper != null) {
+            // Not set yet: the same "Set as wallpaper" as Preview (the system's own set screen).
             BasicText(
-                "Open wallpaper list",
+                "Set as wallpaper",
                 style = Type.label.copy(color = GlacierDeep, textDecoration = TextDecoration.Underline),
                 modifier = Modifier
                     .padding(top = 8.dp)
-                    .clickable(onClickLabel = "Open the system live wallpaper list", role = Role.Button, onClick = onOpenList)
+                    .clickable(onClickLabel = "Set as wallpaper", role = Role.Button, onClick = onSetWallpaper)
                     .padding(vertical = 6.dp),
             )
         }

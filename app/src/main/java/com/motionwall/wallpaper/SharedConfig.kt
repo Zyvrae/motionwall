@@ -142,8 +142,13 @@ object WallpaperStatus {
         val pssKb: Long? = null,
         /** Highest [pssKb] measured while playing. */
         val peakPssKb: Long? = null,
-        /** When this was written (wall clock, ms): written on show/hide and every ~10 s while playing. */
+        /**
+         * When this was written (wall clock, ms). Stamped on EVERY write (create,
+         * show/hide, state changes) and every ~10 s while playing (heartbeat).
+         */
         val beatMs: Long = 0L,
+        /** When the non-preview engine that wrote this was created (wall clock, ms). */
+        val bornMs: Long = 0L,
         /** The video decoder in use now (null = none). */
         val decoder: String? = null,
         val hardware: Boolean? = null,
@@ -172,6 +177,7 @@ object WallpaperStatus {
         s.pssKb?.let { append("\npss=$it") }
         s.peakPssKb?.let { append("\npeak=$it") }
         if (s.beatMs > 0) append("\nbeat=${s.beatMs}")
+        if (s.bornMs > 0) append("\nborn=${s.bornMs}")
         s.decoder?.let { append("\ndec=$it") }
         s.hardware?.let { append("\nhw=$it") }
         s.last?.let { l ->
@@ -201,6 +207,7 @@ object WallpaperStatus {
             pssKb = kv["pss"]?.toLongOrNull(),
             peakPssKb = kv["peak"]?.toLongOrNull(),
             beatMs = kv["beat"]?.toLongOrNull() ?: 0L,
+            bornMs = kv["born"]?.toLongOrNull() ?: 0L,
             decoder = kv["dec"]?.takeIf { it.isNotBlank() },
             hardware = kv["hw"]?.toBooleanStrictOrNull(),
             last = sess,
@@ -220,11 +227,26 @@ object WallpaperStatus {
             (processAlive(status.pid) || (status.beatMs > 0 && nowMs - status.beatMs in 0..BEAT_FRESH_MS))
 
     /**
-     * Is motionwall the wallpaper? The system says so, OR a non-preview engine
-     * says it's alive and its process still exists. Pure (tested).
+     * Is motionwall the wallpaper? The system says so (getWallpaperInfo), OR a
+     * non-preview engine says it's alive (not destroyed) AND that claim is
+     * current: its process still exists, OR it wrote less than [BEAT_FRESH_MS]
+     * ago (a fresh engine counts even where /proc/<pid> isn't readable), OR it
+     * was created after [changeLaunchedAtMs] (we opened the system set screen).
+     * Pure (tested).
      */
-    fun isActive(systemSaysUs: Boolean, status: Status?, processAlive: (pid: Int) -> Boolean): Boolean =
-        systemSaysUs || (status != null && status.active && status.pid > 0 && processAlive(status.pid))
+    fun isActive(
+        systemSaysUs: Boolean,
+        status: Status?,
+        nowMs: Long,
+        changeLaunchedAtMs: Long,
+        processAlive: (pid: Int) -> Boolean,
+    ): Boolean {
+        if (systemSaysUs) return true
+        if (status == null || !status.active || status.pid <= 0) return false
+        return processAlive(status.pid) ||
+            (status.beatMs > 0 && nowMs - status.beatMs in 0..BEAT_FRESH_MS) ||
+            (changeLaunchedAtMs > 0 && status.bornMs >= changeLaunchedAtMs)
+    }
 
     /** True if [pid] is a live process of ours named "<package>:wallpaper" (readable: same uid). */
     fun wallpaperProcessAlive(context: Context, pid: Int): Boolean = try {

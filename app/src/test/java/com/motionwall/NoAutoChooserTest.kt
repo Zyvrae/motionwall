@@ -26,15 +26,16 @@ import org.junit.runner.RunWith
 import org.robolectric.Shadows.shadowOf
 
 /**
- * Not the wallpaper yet: the app opens to Landing, says so on the card, and offers
- * "Open wallpaper list", but never launches the list (or anything else) by itself.
+ * Not the wallpaper yet: the app opens to Landing, says "Not set yet" on the card
+ * and offers "Set as wallpaper", which opens the system's set screen for motionwall.
+ * Nothing launches by itself, and no UI path leads to the live-wallpaper list.
  */
 @RunWith(AndroidJUnit4::class)
 class NoAutoChooserTest {
     @get:Rule val rule = createEmptyComposeRule()
     private val context = ApplicationProvider.getApplicationContext<Context>()
 
-    @Test fun listOpensOnlyOnTap() {
+    @Test fun notSet_offersSetAsWallpaper_neverTheList() {
         assertFalse(WallpaperApply.isActive(context))
         val clip = Uri.parse("content://motionwall.test/clip")
         context.contentResolver.takePersistableUriPermission(clip, Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -45,15 +46,17 @@ class NoAutoChooserTest {
             rule.waitForIdle()
             // The live status ticker runs on a background thread: let it land.
             rule.waitUntil(5_000) {
-                rule.onAllNodesWithTextCount("Not set as your wallpaper yet") > 0
+                rule.onAllNodesWithTextCount("Not set yet") > 0
             }
             sc.onActivity { assertNull("nothing auto-launched", shadowOf(it).nextStartedActivity) }
 
-            rule.onNodeWithText("Open wallpaper list").performScrollTo().performClick()
+            assertEquals(0, rule.onAllNodesWithTextCount("Open wallpaper list"))
+            rule.onNodeWithText("Set as wallpaper").performScrollTo().performClick()
             rule.waitForIdle()
             sc.onActivity {
-                val started = shadowOf(it).nextStartedActivityForResult?.intent
-                assertEquals(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER, started?.action)
+                val actions = generateSequence { shadowOf(it).nextStartedActivity }.map { i -> i.action }.toList()
+                // Exactly one launch: the system's set screen for motionwall. Never the list.
+                assertEquals(listOf(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER), actions)
             }
         }
     }

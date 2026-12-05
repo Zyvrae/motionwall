@@ -447,6 +447,9 @@ class GlVideoRenderer(
         if (eglSurface != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(display, eglSurface)
         if (context != EGL14.EGL_NO_CONTEXT) EGL14.eglDestroyContext(display, context)
         // No eglTerminate: the display is shared with other renderers in this process.
+        // Drop this thread's EGL state too, so the driver frees per-thread resources
+        // while nothing renders (the next renderer makes its own context current).
+        EGL14.eglReleaseThread()
         eglSurface = EGL14.EGL_NO_SURFACE
         context = EGL14.EGL_NO_CONTEXT
         display = EGL14.EGL_NO_DISPLAY

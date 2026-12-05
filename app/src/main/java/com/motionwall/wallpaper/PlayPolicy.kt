@@ -4,12 +4,13 @@ package com.motionwall.wallpaper
 enum class Show { Live, Still }
 
 /** Why the wallpaper shows its still instead of video. */
-enum class StillReason { NoVideo, UserPaused, PowerSave, LowBattery, Hot }
+enum class StillReason { NoVideo, Locked, UserPaused, PowerSave, LowBattery, Hot }
 
 /**
- * Everything the "should it play?" decision depends on, read when it's needed
- * (no receivers). There is no lock-screen rule: the engine plays wherever the
- * system shows it. motionwall never changes the lock screen by itself.
+ * Everything the "should it play?" decision depends on, read when it's needed.
+ * Where it plays: "Home and lock screen" plays wherever the system shows it;
+ * "Home screen only" shows the still (no decoder) while the keyguard is up and
+ * goes live on unlock. motionwall never changes the lock screen by itself.
  */
 data class Conditions(
     /** A saved, readable video exists. */
@@ -26,26 +27,18 @@ data class Conditions(
     val pauseWhenHot: Boolean = false,
     /** [PlayPolicy.hot]: the phone is (still) too hot to decode. */
     val hot: Boolean = false,
+    /** Settings → Where it plays = Home screen only. */
+    val homeOnly: Boolean = false,
+    /** KeyguardManager.isKeyguardLocked (tracked by the engine only while visible). */
+    val locked: Boolean = false,
 )
 
-/** The outcome of "Set as wallpaper" ([PlayPolicy.setAction]). */
-enum class SetAction {
-    /** Already the wallpaper: the saved edit is picked up on its next showing. */
-    Saved,
-    /** Open the system's live-wallpaper screen for motionwall. */
-    OpenSystem,
-    /** Same, with a hint to choose "Home and lock screen". */
-    OpenSystemForLock,
-}
-
-/** Where the wallpaper actually plays, for the Current-wallpaper card. */
+/** Where the wallpaper plays, for the Current-wallpaper card. */
 data class Placement(
-    /** motionwall is the home-screen live wallpaper. */
+    /** motionwall is the live wallpaper. */
     val active: Boolean,
-    /** Settings → Where it plays = Home and lock. */
+    /** Settings → Where it plays = Home and lock screen. */
     val wantsLock: Boolean,
-    /** The lock screen shows motionwall (null = can't tell on this Android version). */
-    val lockShowsUs: Boolean?,
 )
 
 /**
@@ -62,6 +55,7 @@ object PlayPolicy {
     /** Why it's still (first matching rule), or null when it should play. */
     fun reason(c: Conditions): StillReason? = when {
         !c.hasVideo -> StillReason.NoVideo
+        c.homeOnly && c.locked -> StillReason.Locked
         c.userPaused -> StillReason.UserPaused
         c.pauseOnLowBattery && c.powerSave -> StillReason.PowerSave
         c.pauseOnLowBattery && c.batteryLow -> StillReason.LowBattery
@@ -85,31 +79,16 @@ object PlayPolicy {
 
     /** One-line status for the Current-wallpaper card: why it's paused, or where it plays. */
     fun cardStatus(c: Conditions, p: Placement): String = when {
-        !p.active -> "Not set as your wallpaper yet"
+        !p.active -> "Not set yet"
         else -> when (reason(c)) {
             StillReason.UserPaused -> "Paused · double-tap the home screen to play"
             StillReason.PowerSave -> "Paused · battery saver"
             StillReason.LowBattery -> "Paused · low battery"
             StillReason.Hot -> "Paused · cooling down"
             StillReason.NoVideo -> "Paused · video not available"
-            null -> when {
-                !p.wantsLock -> "Playing on your home screen"
-                p.lockShowsUs == false -> "Playing on your home screen · tap Set as wallpaper to add the lock screen"
-                else -> "Playing on your home and lock screen"
-            }
+            StillReason.Locked -> "Paused · plays once you unlock"
+            null -> if (p.wantsLock) "Playing on your home and lock screen" else "Playing on your home screen"
         }
-    }
-
-    /**
-     * What "Set as wallpaper" does. Home screen (the default) never involves the
-     * lock screen: it opens the system screen only when motionwall isn't set yet.
-     * Home and lock: the system screen (with a hint to pick "Home and lock
-     * screen") whenever the lock screen isn't showing motionwall yet.
-     */
-    fun setAction(active: Boolean, wantsLock: Boolean, lockShowsUs: Boolean): SetAction = when {
-        wantsLock && !(active && lockShowsUs) -> SetAction.OpenSystemForLock
-        !active -> SetAction.OpenSystem
-        else -> SetAction.Saved
     }
 
     /** level/scale from ACTION_BATTERY_CHANGED; unknown values never count as low. */

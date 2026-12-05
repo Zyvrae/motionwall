@@ -3,7 +3,6 @@ package com.motionwall
 import com.motionwall.wallpaper.Conditions
 import com.motionwall.wallpaper.Placement
 import com.motionwall.wallpaper.PlayPolicy
-import com.motionwall.wallpaper.SetAction
 import com.motionwall.wallpaper.Show
 import com.motionwall.wallpaper.StillReason
 import org.junit.Assert.assertEquals
@@ -16,8 +15,8 @@ class PlayPolicyTest {
     private val ok = Conditions(
         hasVideo = true, pauseOnLowBattery = true, batteryLow = false, powerSave = false, userPaused = false,
     )
-    private val homeOnly = Placement(active = true, wantsLock = false, lockShowsUs = null)
-    private val homeAndLock = Placement(active = true, wantsLock = true, lockShowsUs = true)
+    private val homeOnly = Placement(active = true, wantsLock = false)
+    private val homeAndLock = Placement(active = true, wantsLock = true)
 
     @Test fun playsWhenNothingStopsIt() = assertEquals(Show.Live, PlayPolicy.decide(ok))
 
@@ -68,32 +67,27 @@ class PlayPolicyTest {
         assertEquals("Paused · battery saver", PlayPolicy.cardStatus(ok.copy(powerSave = true), homeOnly))
         assertEquals("Paused · low battery", PlayPolicy.cardStatus(ok.copy(batteryLow = true), homeOnly))
         assertEquals("Paused · double-tap the home screen to play", PlayPolicy.cardStatus(ok.copy(userPaused = true), homeOnly))
-        assertEquals("Not set as your wallpaper yet", PlayPolicy.cardStatus(ok.copy(powerSave = true), homeOnly.copy(active = false)))
+        assertEquals("Not set yet", PlayPolicy.cardStatus(ok.copy(powerSave = true), homeOnly.copy(active = false)))
     }
 
     @Test fun cardStatusSaysWhereItPlays() {
         assertEquals("Playing on your home screen", PlayPolicy.cardStatus(ok, homeOnly))
         assertEquals("Playing on your home and lock screen", PlayPolicy.cardStatus(ok, homeAndLock))
-        // Asked for lock too, but the system shows something else there.
-        assertEquals(
-            "Playing on your home screen · tap Set as wallpaper to add the lock screen",
-            PlayPolicy.cardStatus(ok, homeAndLock.copy(lockShowsUs = false)),
-        )
-        // Can't tell on this Android version: trust the setting.
-        assertEquals("Playing on your home and lock screen", PlayPolicy.cardStatus(ok, homeAndLock.copy(lockShowsUs = null)))
     }
 
-    @Test fun setAsWallpaper_homeScreenNeverInvolvesTheLockScreen() {
-        // Home screen (default): only "is it set?" matters; the lock screen isn't even consulted.
-        for (lockShowsUs in listOf(true, false)) {
-            assertEquals(SetAction.OpenSystem, PlayPolicy.setAction(active = false, wantsLock = false, lockShowsUs = lockShowsUs))
-            assertEquals(SetAction.Saved, PlayPolicy.setAction(active = true, wantsLock = false, lockShowsUs = lockShowsUs))
-        }
+    @Test fun homeOnly_lockedShowsTheStill() {
+        val homeOnlyLocked = ok.copy(homeOnly = true, locked = true)
+        assertEquals(Show.Still, PlayPolicy.decide(homeOnlyLocked))
+        assertEquals(StillReason.Locked, PlayPolicy.reason(homeOnlyLocked))
+        assertEquals("Paused · plays once you unlock", PlayPolicy.cardStatus(homeOnlyLocked, homeOnly))
     }
 
-    @Test fun setAsWallpaper_homeAndLockOpensTheSystemScreenUntilTheLockScreenIsUs() {
-        assertEquals(SetAction.OpenSystemForLock, PlayPolicy.setAction(active = false, wantsLock = true, lockShowsUs = false))
-        assertEquals(SetAction.OpenSystemForLock, PlayPolicy.setAction(active = true, wantsLock = true, lockShowsUs = false))
-        assertEquals(SetAction.Saved, PlayPolicy.setAction(active = true, wantsLock = true, lockShowsUs = true))
-    }
+    @Test fun homeOnly_unlockedPlays() =
+        assertEquals(Show.Live, PlayPolicy.decide(ok.copy(homeOnly = true, locked = false)))
+
+    @Test fun homeAndLock_playsWhileLocked() =
+        assertEquals(Show.Live, PlayPolicy.decide(ok.copy(homeOnly = false, locked = true)))
+
+    @Test fun noVideoStillWinsOverLocked() =
+        assertEquals(StillReason.NoVideo, PlayPolicy.reason(ok.copy(hasVideo = false, homeOnly = true, locked = true)))
 }

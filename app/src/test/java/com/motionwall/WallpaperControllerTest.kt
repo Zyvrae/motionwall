@@ -46,7 +46,11 @@ class WallpaperControllerTest {
         },
         decide = { paused -> if (paused) Show.Still else decision },
         scheduler = clock,
+        onOpened = { openedEvents++ },
+        onReleased = { releasedEvents++ },
     )
+    private var openedEvents = 0
+    private var releasedEvents = 0
     private val grace = WallpaperController.GRACE_MS
 
     private fun assertNoLeaks() {
@@ -242,5 +246,44 @@ class WallpaperControllerTest {
         assertFalse(c.sessionLost(old))                   // that session is already gone
         assertEquals(2, sessions.size)
         assertSame(sessions[1], open.single())
+    }
+
+    @Test fun unlockWhileVisibleGoesLiveWithoutANewSession() {
+        // Home screen only, keyguard up: the still, no decoder.
+        decision = Show.Still
+        show()
+        assertEquals(false, sessions[0].live)
+        // USER_PRESENT → the engine re-decides.
+        decision = Show.Live
+        c.refresh()
+        assertEquals(true, sessions[0].live)
+        assertEquals(1, sessions.size)                    // same session: no double create
+        assertEquals(1, openedEvents)
+        assertNoLeaks()
+    }
+
+    @Test fun refreshWhileHiddenDoesNothing() {
+        decision = Show.Still
+        show()
+        c.visibilityChanged(false)
+        decision = Show.Live
+        c.refresh()
+        assertEquals(false, sessions[0].live)
+        clock.advanceBy(grace)
+        c.refresh()
+        assertEquals(1, sessions.size)
+    }
+
+    @Test fun openAndFullReleaseAreReported() {
+        show()
+        assertEquals(1 to 0, openedEvents to releasedEvents)
+        c.visibilityChanged(false)
+        assertEquals(0, releasedEvents)                   // paused only
+        clock.advanceBy(grace)
+        assertEquals(1, releasedEvents)                   // → the service re-measures its idle memory
+        show()
+        assertEquals(2 to 1, openedEvents to releasedEvents) // resumed session reported too
+        c.surfaceDestroyed()
+        assertEquals(2, releasedEvents)
     }
 }

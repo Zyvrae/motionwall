@@ -13,20 +13,23 @@ Keep a Changelog; this project follows Semantic Versioning.
   (`ACTION_CHANGE_LIVE_WALLPAPER`); the live-wallpaper list (with a hint) only if that
   screen doesn't exist on the phone. If motionwall is already the wallpaper it just saves
   ("Wallpaper updated"). Back from the system screen, it re-checks shortly after (the
-  engine starts asynchronously); if motionwall still isn't the wallpaper, the card / Preview
-  say so with a small "Open wallpaper list" button. The list is never opened by itself
+  engine starts asynchronously) at 0.5, 1.5, 3 and 5 s and every time the app resumes; if
+  motionwall still isn't the wallpaper, the card says "Not set yet" with a "Set as wallpaper"
+  button (same system screen). There is no button or path to the live-wallpaper list
 - Still frame: the first trimmed frame is cached once per edit and drawn instantly
   through the same pipeline on a cold start, then cross-faded to live video
 - Seamless resume: before the wallpaper lets go of its player it keeps the last frame
   (half size, ~2.6 MB in memory, kept exactly as read back) and the position; the next
   time it's shown it draws that frame at once, starts the decoder at exactly the same
   spot and cross-fades to it, so the motion continues instead of jumping
-- Where it plays (Settings): **Home screen** (default) or **Home and lock**
-  - Home screen never touches the lock screen: no writes, no clearing, no work on app
-    open or on edit/settings changes. It shows whatever the phone puts there
-  - Home and lock: "Set as wallpaper" opens the system wallpaper screen with a hint to
-    choose "Home and lock screen" until the lock screen shows motionwall (read-only check,
-    `getWallpaperInfo(FLAG_LOCK)` on Android 14+)
+- Where it plays (Settings): **Home screen only** (default) or **Home and lock screen**
+  - Home screen only: if the phone also shows motionwall on the lock screen (ColorOS), it shows
+    the resume frame / still there with no decoder, and goes live from the exact position with
+    a cross-fade on unlock (`USER_PRESENT`; a receiver only while visible and locked, plus one
+    keyguard re-check 300 ms after becoming visible; no polling)
+  - Home and lock screen: plays wherever the system shows it
+  - Neither mode writes the lock screen: no writes, no clearing, no work on app open or on
+    edit/settings changes
   - Optional, explicit and confirmed ("This replaces your current lock-screen
     wallpaper"): "Put a still of this video on the lock screen" (a full-resolution frame
     framed like the wallpaper by the same renderer) and "Choose lock screen image" (a
@@ -99,6 +102,17 @@ Keep a Changelog; this project follows Semantic Versioning.
     average CPU (from /proc/self/stat at the session's start and end; no polling)
 
 ### Fixed
+- RAM pill stayed at ~200 MB after the wallpaper was released: the wallpaper only measured on
+  show/hide/heartbeat, so its status kept the playing figure. It now re-measures and writes its
+  status right after every full release (and again 2 s later, once memory has settled) and after
+  every resume; once Released, the pill uses that idle figure
+- "Not set as your wallpaper yet" while it WAS set (ColorOS): every status write carries a
+  timestamp and the engine's creation time. Active = system says so, or the engine status is
+  active and (its process is alive, or the last write is < 25 s old, or the engine was created
+  after we opened the system screen). Re-checked at 0.5 / 1.5 / 3 / 5 s and on every resume,
+  each logged; clears at once, never sticky
+- The "Open wallpaper list" button (card and Preview) is gone; the list is only a fallback for
+  phones without the system set screen
 - RAM display on ColorOS (showed 209 MB): smaps_rollup is blocked there, and the VmRSS fallback
   counts shared framework / GPU-driver pages in full. Now each process measures its own real
   memory (PSS, `Debug.getMemoryInfo`): the app every 2 s while Landing/Settings is open, the
@@ -121,12 +135,16 @@ Keep a Changelog; this project follows Semantic Versioning.
   with no player at all; the Current-wallpaper card reuses it. Video plays in the app only
   in Preview and the Editor; their player is released when you leave the screen, and its
   decoder is released while the app is in the background (it picks up at the same spot).
-  Every in-app player uses the same small local-file buffers as the wallpaper (2–4 s, ≤16 MB)
+  In-app players (Preview / Editor) use smaller buffers (1–2 s, ≤8 MB); the wallpaper keeps
+  2–4 s, ≤16 MB. Editor filmstrip thumbnails are decoded small (RGB_565, strip height) and
+  recycled when the editor closes; GL teardown also releases the EGL thread state.
+  Settings → Performance shows where the app's memory goes (Java heap, native heap, graphics,
+  code, other)
 - Blue flash on screen-on, a delay and "cut" on unlock, stuck after rapid on/off, a
   stuck lock screen and choppy playback (device test): fixed by the resume frame, the
   grace-period release, the single GL thread, no empty presents, ExoPlayer and
-  frame pacing above. The keyguard-based "still while locked" logic is gone:
-  the engine plays wherever the system shows it
+  frame pacing above. The old keyguard re-check ladder is gone (Home screen only now uses
+  one check at visible + 300 ms and the unlock broadcast)
 - Stall watchdog no longer restarts variable-frame-rate clips (e.g. screen recordings)
   that legitimately go seconds without a new frame: it watches frames and the clock
 - The handed-over resume frame is no longer kept alive next to the new session

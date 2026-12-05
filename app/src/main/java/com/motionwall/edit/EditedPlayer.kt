@@ -70,6 +70,8 @@ class EditedPlayer(
     private val audible: Boolean = true,
     /** Renderer clear colour (ARGB); 0 = transparent for in-app use. */
     private val clearColor: Int = 0,
+    /** In-app (Preview / Editor): 1–2 s, ≤ 8 MB of buffer. The wallpaper keeps 2–4 s / 16 MB. */
+    private val compactBuffers: Boolean = true,
 ) : TextureView.SurfaceTextureListener {
 
     var onVideoSize: (w: Int, h: Int) -> Unit = { _, _ -> }
@@ -476,7 +478,7 @@ class EditedPlayer(
         main.removeCallbacks(retry)
         framesAtStart = renderer?.frameCount ?: 0L
         val p = ExoPlayer.Builder(context, renderers(context, audible), ProgressiveMediaSource.Factory(DefaultDataSource.Factory(context)))
-            .setLoadControl(localFileBuffers())
+            .setLoadControl(if (compactBuffers) inAppBuffers() else localFileBuffers())
             .setLooper(main.looper)
             .build()
         exo = p
@@ -593,6 +595,13 @@ class EditedPlayer(
          * defaults (up to 50 s / ~130 MB for video) are sized for streaming and
          * would hold tens of MB of a 4K file in RAM for nothing.
          */
+        /** Preview / Editor: a local file refills instantly, so 1–2 s and 8 MB is plenty. */
+        fun inAppBuffers() = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(1_000, 2_000, 250, 500)
+            .setTargetBufferBytes(8 * 1024 * 1024)
+            .setPrioritizeTimeOverSizeThresholds(false)
+            .build()
+
         fun localFileBuffers() = DefaultLoadControl.Builder()
             .setBufferDurationsMs(2_000, 4_000, 250, 500)
             .setTargetBufferBytes(16 * 1024 * 1024)

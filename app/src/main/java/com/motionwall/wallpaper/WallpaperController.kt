@@ -39,6 +39,10 @@ class WallpaperController<K, R>(
     private val decide: (userPaused: Boolean) -> Show,
     private val scheduler: Scheduler,
     private val graceMs: Long = GRACE_MS,
+    /** A session was just created (cold or resumed). */
+    private val onOpened: () -> Unit = {},
+    /** A session was just fully released (decoder, GL/EGL gone). */
+    private val onReleased: () -> Unit = {},
 ) {
     var userPaused = false
         private set
@@ -141,6 +145,9 @@ class WallpaperController<K, R>(
             resumeConfig = null
             session = open(now, width, height, r).also { it.setShown(true) }
             sessionConfig = now
+            apply()
+            onOpened()
+            return
         }
         apply()
     }
@@ -156,6 +163,7 @@ class WallpaperController<K, R>(
         sessionConfig = null
         resume = s.release()
         resumeConfig = if (resume != null) k else null
+        onReleased()
     }
 
     companion object {

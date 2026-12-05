@@ -113,15 +113,16 @@ fun SettingsScreen(
             SectionTitle("Where it plays")
             Card {
                 Segmented(
-                    listOf("Home screen", "Home and lock"),
+                    listOf("Home screen only", "Home and lock screen"),
                     if (settings.lockScreen) 1 else 0,
                     { onChange(settings.copy(lockScreen = it == 1)) },
                 )
                 Spacer(Modifier.height(6.dp))
                 BasicText(
-                    if (settings.lockScreen) "When you tap Set as wallpaper, choose \u201cHome and lock screen\u201d in the " +
-                        "system screen. Uses a little more battery."
-                    else "motionwall never changes your lock screen. It shows whatever your phone puts there.",
+                    if (settings.lockScreen) "Plays on the lock screen too, if your phone shows motionwall there. " +
+                        "Uses a little more battery."
+                    else "If your phone shows motionwall on the lock screen too, it stays still there and " +
+                        "starts playing the moment you unlock.",
                     style = Type.label.copy(color = Navy62),
                 )
                 if (!settings.lockScreen) {

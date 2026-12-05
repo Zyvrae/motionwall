@@ -68,13 +68,17 @@ help page and a settings page.
 
 ## "Set as wallpaper" & "is active"
 - **Is active** = `getWallpaperInfo()` matches OR `WallpaperStatus` says a NON-preview engine is
-  alive (written on create / visibility changes, `active=false` on destroy, with its pid; the app
-  trusts it only while `/proc/<pid>/cmdline` is `<pkg>:wallpaper`). HyperOS doesn't report live
-  wallpapers through WallpaperManager. Always go through `WallpaperApply.isActive`.
-- Not active → `ACTION_CHANGE_LIVE_WALLPAPER` with our component; the list
-  (`ACTION_LIVE_WALLPAPER_CHOOSER`) only on `ActivityNotFoundException`. On return, re-check at
-  500 ms and 1.5 s (`SetFlow`). Still not active → card status + "Open wallpaper list" text
-  button. **Never auto-launch the list** (`SetFlowTest`, `NoAutoChooserTest`).
+  active (written on create / visibility changes / every status write, `active=false` on destroy,
+  with its pid, a write time `beatMs` and its creation time `bornMs`) AND (its `/proc/<pid>/cmdline`
+  is `<pkg>:wallpaper` OR the last write is < 25 s old OR the engine was created after we launched
+  the change intent). HyperOS / ColorOS don't report live wallpapers through WallpaperManager.
+  Always go through `WallpaperApply.isActive` (`WallpaperStatus.isActive` is the pure rule).
+- Not active → `ACTION_CHANGE_LIVE_WALLPAPER` with our component; `ACTION_LIVE_WALLPAPER_CHOOSER`
+  ONLY as the `ActivityNotFoundException` fallback inside `SetFlow`. **No UI path to the list**
+  (no "Open wallpaper list" button anywhere). On return, re-check at 0.5 / 1.5 / 3 / 5 s and on
+  every ON_RESUME while a set is pending, each logged `Log.w("motionwall", …)`; active → clear at
+  once (never sticky). Not active → card "Not set yet" + a "Set as wallpaper" text button (same
+  change intent) (`SetFlowTest`, `NoAutoChooserTest`).
 
 ## Editing model (non-destructive — never re-encode)
 Store edits as parameters only (scale/zoom 0.5–5×, x/y offset, rotation, trim
@@ -125,12 +129,18 @@ screen is best-effort. Keep it simple: prefer removing code to adding it. Releas
     defaults). The wallpaper's player has NO audio renderer; in-app, muted = audio track off.
   - Stall watchdog progress = frames + playback position (VFR clips can go seconds without
     a frame).
-- **Where it plays** is NOT decided by the engine (no keyguard logic anywhere): it plays
-  wherever the system shows it. **Lock screen = opt-in only, never automatic.**
-  - Home screen (default) NEVER touches the lock screen: no setBitmap, no clear, no work
-    on app open or on edit/settings changes (`LockScreenRuleTest` enforces it).
-  - Home and lock: "Set as wallpaper" opens the system screen with a hint to choose "Home
-    and lock screen" (`PlayPolicy.setAction`; the lock check is read-only).
+- **Where it plays** (Settings): "Home screen only" (default) / "Home and lock screen", honoured
+  engine-side by `PlayPolicy` (`homeOnly && locked → Locked` still). Kept minimal:
+  - Home screen only: `isKeyguardLocked` read at visible + ONE re-check 300 ms later (no polling,
+    no ladder). Locked → resume frame / still, NO decoder. A USER_PRESENT + SCREEN_OFF receiver
+    is registered only while visible AND locked; USER_PRESENT → live from the exact saved
+    position with the cross-fade (same session, no rebuild).
+  - Home and lock screen: plays wherever the system shows it. No "choose Home and lock" hint.
+  - Hidden still = pause at once + release after 1.5 s. The app window is opaque (no
+    `windowShowWallpaper`), so the app never keeps the wallpaper visible.
+  - **Lock screen writes = opt-in only, never automatic.** Neither mode writes the lock screen:
+    no setBitmap, no clear, no work on app open or on edit/settings changes
+    (`LockScreenRuleTest` enforces it).
   - The ONLY lock-screen writes are two explicit, confirmed Settings taps through
     `LockScreenWriter`: "Put a still of this video on the lock screen" (screen-size frame
     rendered by the same renderer) and "Choose lock screen image" (photo, centre-cropped).
@@ -202,6 +212,14 @@ gesture mirrors on-screen back.
   exact resume seek; local-file buffers; no audio renderer in the wallpaper; VFR-safe stall
   watchdog; full-precision resume frame. Lock screen never touched automatically (auto
   sync removed); two explicit, confirmed actions only. Release APK ~1.55MB.
+- ✅ **ColorOS RAM + "is active" + Where it plays:** wallpaper re-measures PSS on every open and
+  full release (+ a 2 s settle re-measure), so the pill shows the idle figure once Released;
+  Performance shows the app's breakdown (`getMemoryStats`: Java / native / graphics / code / other).
+  In-app players use 1–2 s / ≤8 MB buffers (wallpaper keeps 2–4 s / ≤16 MB); filmstrip thumbnails
+  are small RGB_565 and recycled on dispose; `eglReleaseThread` on teardown. "Is active" also
+  trusts a fresh status write (< 25 s) or an engine born after the change intent; re-checks at
+  0.5/1.5/3/5 s + ON_RESUME. "Open wallpaper list" removed. Home screen only = still while the
+  keyguard is up, live on USER_PRESENT from the exact position.
 
 ## Testing
 No emulator in the build container (no KVM). Wallpaper issues on a device:
@@ -233,11 +251,11 @@ APK to test first, then the shrunk release.
 - `wallpaper/WallpaperController.kt` — pure engine lifecycle: open on visible+surface, pause on
   hidden + release after the grace period, resume hand-off, rebuild on config change, double-tap.
 - `wallpaper/LockScreen.kt` — `LockScreenWriter` (the only lock-screen writes: explicit, confirmed
-  "still of this video" / "chosen photo") + read-only `showsMotionwall`.
+  "still of this video" / "chosen photo").
 - `wallpaper/WallpaperApply.kt` — `isActive` (system OR live engine) + change/chooser intents + card
   status line + `HandlerScheduler`.
-- `wallpaper/SetFlow.kt` — pure Set-as-wallpaper flow: change intent, list only if missing, delayed
-  re-check, never auto-opens the list.
+- `wallpaper/SetFlow.kt` — pure Set-as-wallpaper flow: change intent, list only if it's missing,
+  re-checks at 0.5/1.5/3/5 s + on resume (logged), never sticky, never opens the list otherwise.
 - `wallpaper/SharedConfig.kt` — app → wallpaper config file (Edit + AppSettings), and
   `WallpaperStatus` (wallpaper → app: Live / Still / Paused / Released, reason, user-paused).
 - `wallpaper/Recovery.kt` — pure `Backoff`, `StallWatch` + `Scheduler`.
@@ -267,8 +285,9 @@ APK to test first, then the shrunk release.
 - `src/test/.../HeatTest.kt` — decoder filter, resolution/fps note; `PlayPolicyTest` thermal
   hysteresis; `SharedStateTest` status fields, liveness, CPU parsing, approx flags;
   `DiagnosticsReadTest` (Robolectric) status file → Performance figures.
-- `src/test/.../SetFlowTest.kt`, `NoAutoChooserTest.kt` — Set as wallpaper never opens the list by
-  itself; late engine start still counts; list only on ActivityNotFound or the user's tap.
+- `src/test/.../SetFlowTest.kt`, `NoAutoChooserTest.kt` — Set as wallpaper never opens the list;
+  late engine start still counts; resume re-checks, not sticky; list only on ActivityNotFound;
+  "Not set yet" card offers "Set as wallpaper" (change intent), never a list button.
 - `src/test/.../LockScreenRuleTest.kt` — Robolectric: motionwall active + Home screen → app open and
   settings changes never write the lock screen; only the confirmed action does (fake writer).
 

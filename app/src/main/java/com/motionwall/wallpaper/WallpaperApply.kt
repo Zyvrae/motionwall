@@ -27,17 +27,20 @@ object WallpaperApply {
         } catch (_: Exception) {
             false
         }
-        return WallpaperStatus.isActive(system, WallpaperStatus.read(context)) {
+        return WallpaperStatus.isActive(system, WallpaperStatus.read(context), System.currentTimeMillis(), changeLaunchedAtMs) {
             WallpaperStatus.wallpaperProcessAlive(context, it)
         }
     }
+
+    /** When this app last opened the system "set live wallpaper" screen (wall clock, ms; 0 = never). */
+    @Volatile var changeLaunchedAtMs = 0L
 
     /** The system preview for motionwall, with its own "Set wallpaper" button. */
     fun changeIntent(context: Context): Intent =
         Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER)
             .putExtra(WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT, component(context))
 
-    /** Fallback: the list of live wallpapers (the user picks motionwall). */
+    /** ONLY [SetFlow]'s fallback when the phone has no ACTION_CHANGE_LIVE_WALLPAPER screen. */
     fun chooserIntent(): Intent = Intent(WallpaperManager.ACTION_LIVE_WALLPAPER_CHOOSER)
 
     /**
@@ -61,11 +64,7 @@ object WallpaperApply {
             pauseWhenHot = settings.pauseWhenHot,
             hot = status?.state == WallpaperStatus.State.Still && status.reason == StillReason.Hot,
         )
-        val p = Placement(
-            active = active,
-            wantsLock = settings.lockScreen,
-            lockShowsUs = if (active && settings.lockScreen) LockScreen.showsMotionwall(context) else null,
-        )
+        val p = Placement(active = active, wantsLock = settings.lockScreen)
         return PlayPolicy.cardStatus(c, p)
     }
 }

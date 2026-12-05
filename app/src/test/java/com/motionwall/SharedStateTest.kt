@@ -52,31 +52,51 @@ class SharedStateTest {
         assertNull(WallpaperStatus.decode(null))
     }
 
+    private val now = 10_000_000L
+    private fun active(system: Boolean, s: WallpaperStatus.Status?, launchedAt: Long = 0L, alive: (Int) -> Boolean) =
+        WallpaperStatus.isActive(system, s, now, launchedAt, alive)
+
     @Test fun activeWhenSystemSaysSo() {
-        assertTrue(WallpaperStatus.isActive(true, null) { false })
+        assertTrue(active(true, null) { false })
     }
 
     @Test fun activeFromALiveNonPreviewEngine() {
-        // HyperOS: getWallpaperInfo() says nothing, but our engine is alive.
+        // ColorOS / HyperOS: getWallpaperInfo() says nothing, but our engine is alive.
         val alive = WallpaperStatus.Status(WallpaperStatus.State.Released, null, false, active = true, pid = 77)
-        assertTrue(WallpaperStatus.isActive(false, alive) { it == 77 })
+        assertTrue(active(false, alive) { it == 77 })
+    }
+
+    @Test fun activeFromAFreshWriteEvenWithoutProc() {
+        // /proc/<pid> not readable, but the engine wrote 3 s ago (every write is stamped).
+        val s = WallpaperStatus.Status(WallpaperStatus.State.Released, null, false, active = true, pid = 77, beatMs = now - 3_000)
+        assertTrue(active(false, s) { false })
+        assertFalse(active(false, s.copy(beatMs = now - 60_000)) { false }) // old write, dead pid
+    }
+
+    @Test fun activeWhenCreatedAfterWeOpenedTheSetScreen() {
+        val launched = now - 20_000
+        val s = WallpaperStatus.Status(WallpaperStatus.State.Released, null, false, active = true, pid = 77,
+            beatMs = now - 60_000, bornMs = launched + 4_000)
+        assertTrue(active(false, s, launchedAt = launched) { false })
+        assertFalse(active(false, s.copy(bornMs = launched - 1), launchedAt = launched) { false }) // older engine
+        assertFalse(active(false, s) { false })                                    // never launched: no such claim
+        assertFalse(active(false, s.copy(active = false), launchedAt = launched) { true }) // destroyed since
     }
 
     @Test fun notActiveWhenEngineGoneOrStale() {
         val destroyed = WallpaperStatus.Status(WallpaperStatus.State.Released, null, false, active = false, pid = 77)
-        assertFalse(WallpaperStatus.isActive(false, destroyed) { true })
-        // Process killed without onDestroy: the pid no longer belongs to our wallpaper process.
-        val stale = destroyed.copy(active = true)
-        assertFalse(WallpaperStatus.isActive(false, stale) { false })
+        assertFalse(active(false, destroyed) { true })
+        // Process killed without onDestroy, no recent write: stale.
+        assertFalse(active(false, destroyed.copy(active = true)) { false })
         // Old-format file (no pid), or no file at all.
-        assertFalse(WallpaperStatus.isActive(false, WallpaperStatus.decode("Live - false")) { true })
-        assertFalse(WallpaperStatus.isActive(false, null) { true })
+        assertFalse(active(false, WallpaperStatus.decode("Live - false")) { true })
+        assertFalse(active(false, null) { true })
     }
 
     @Test fun statusCarriesMemoryDecoderAndSession() {
         val st = WallpaperStatus.Status(
             WallpaperStatus.State.Live, null, false, active = true, pid = 9001,
-            pssKb = 81_234, peakPssKb = 95_000, beatMs = 1_700_000_000_000, decoder = "c2.mtk.avc.decoder",
+            pssKb = 81_234, peakPssKb = 95_000, beatMs = 1_700_000_000_000, bornMs = 1_699_999_000_000, decoder = "c2.mtk.avc.decoder",
             hardware = true,
             last = WallpaperStatus.Session(3840, 2160, 59.94f, "c2.mtk.hevc.decoder", true, 3.5f, 130),
         )
@@ -123,6 +143,16 @@ class SharedStateTest {
         // Not running isn't "approximate".
         val off = d.copy(wallpaperKb = null, wallpaper = null, wallpaperRunning = false)
         assertFalse(off.approx)
+    }
+
+    @Test fun appBreakdownFromMemoryStats() {
+        val stats = mapOf(
+            "summary.java-heap" to "9120", "summary.native-heap" to "14300", "summary.code" to "11800",
+            "summary.stack" to "600", "summary.graphics" to "18400", "summary.private-other" to "2100",
+            "summary.system" to "6900", "summary.total-pss" to "63220",
+        )
+        assertEquals(Diagnostics.Breakdown(9120, 14300, 18400, 11800, 9600), Diagnostics.Breakdown.from(stats))
+        assertNull(Diagnostics.Breakdown.from(emptyMap()))
     }
 
     @Test fun vmRssParsing() {
